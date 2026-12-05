@@ -56,18 +56,20 @@ CLI: `npx galore-sdk check --symbol AAPL --side buy --qty 2 --price 190`.
 
 ## Fields
 
-`rules` and `order` follow the live connector's `set_rules` and `send_trade` schemas, so the same objects work there. The request's top-level `agent` names the AI; live, it comes from the AI's sign-in.
+`rules` is the live `permissions` object of `draft_existing_permissions`, and `order` is the order of `submit_existing_order`, so the same objects work there. The request's top-level `agent` names the AI; live, it comes from the AI's sign-in.
 
-- Rules: `connectionId` (live: from the `brokerage` tool), `agents` (up to 20), `instruments`, `sides`, `timeInForce`, `maxQuantity` and `maxOrderUsd` (per trade), `maxDailySubmittedUsd` and `maxOrdersPerDay` (per day), `maxSnapshotAgeMs`, `expiresAt` (Unix ms), `disclosure` (the fixed text from the example). Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`.
+- Rules: `connectionId` (live: from `galore_connection`), `agents` (up to 20), `instruments`, `sides`, `timeInForce`, `maxQuantity` and `maxOrderUsd` (per trade), `maxDailySubmittedUsd` and `maxOrdersPerDay` (per day), `maxSnapshotAgeMs`, `expiresAt` (Unix ms), `disclosure` (the fixed text from the example). Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`.
 - Order: `eventId` (one stable id per trade; reuse it only to retry that same trade), `connectionId`, `instrument`, `side`, `quantity`, `limitPrice`, `orderType` (`limit`), `timeInForce`, `validUntil` (ms, at most five minutes ahead).
 - Optional `context`: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`, and `now` to fix the clock in tests.
 
 ## Live connector steps
 
-1. `brokerage`: see the connected brokerage.
-2. `status`: saved rules. If none fit, `set_rules` (the same rules object as above, with the real `connectionId`), then `ask_to_approve` and give the person the link.
-3. `check_trade` and show its link, or `send_trade` under approved rules; then `trade_status`.
-4. Night Stop (overnight stop-loss): `set_night_stop`, then `turn_on_night_stop`. `stop_new_buys` stops all new buys.
+Add `https://connect.trygalore.com/mcp` and have the person sign in. Code without MCP calls the same tools at `POST https://connect.trygalore.com/v1/tools/<name>` with a Galore API key ([OpenAPI](https://connect.trygalore.com/connect/openapi.json)).
+
+1. `galore_connection`: find the brokerage connection to use (the real `connectionId`).
+2. `draft_existing_permissions` with `{ permissions: <rules> }`. The person approves them in their own browser.
+3. `preview_existing_order` checks a trade and sends nothing. `submit_existing_order` sends one trade under the approved rules.
+4. `existing_order_status`: the brokerage's status and fills. Never resend a trade whose result is uncertain; read this instead.
 
 ## Hard rules for agents
 
