@@ -1,4 +1,4 @@
-# galore-sdk: Galore AI trading guardrails API
+# Galore SDK for Python (galore-sdk): AI trading guardrails API
 
 Galore checks every trade an AI sends against rules a person approved once, before the trade reaches their brokerage (Alpaca, Robinhood, Interactive Brokers, Kalshi, Polymarket). It never picks trades, holds money or gives advice.
 
