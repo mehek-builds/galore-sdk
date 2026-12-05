@@ -80,7 +80,7 @@ class Galore:
     def check(self, agent: str, rules: Mapping[str, Any], order: Mapping[str, Any], context: Optional[Mapping[str, Any]] = None) -> Json:
         """Check one trade by ``agent`` (the AI sending it) against rules.
 
-        ``rules`` and ``order`` follow the live connector's set_rules and send_trade schemas; see make_rules and make_order.
+        ``rules`` and ``order`` follow the live draft_existing_permissions and submit_existing_order schemas; see make_rules and make_order.
 
         Returns a dict with ``decision`` (``allowed``, ``stopped``, ``held`` or ``needs_person``), ``summary``,
         ``orderValueUsd`` and ``checks`` (every rule with ``passed`` and ``detail``). Raises GaloreError on bad input.
@@ -110,7 +110,7 @@ def make_rules(
     confirm_above_usd: Optional[float] = None,
     max_position_usd: Optional[float] = None,
 ) -> Json:
-    """Build a rules dict in the live connector's set_rules shape. Live, connection_id comes from the brokerage tool."""
+    """Build a rules dict in the live permissions shape. Live, connection_id comes from galore_connection."""
     rules: Json = {
         "connectionId": connection_id,
         "agents": list(agents),
@@ -143,7 +143,7 @@ def make_order(
     time_in_force: str = "day",
     valid_for_seconds: float = 60,
 ) -> Json:
-    """Build an order in the live send_trade shape. Keep event_id stable for retries of the same trade."""
+    """Build an order in the live submit_existing_order shape. Keep event_id stable for retries of the same trade."""
     import uuid
 
     return {

@@ -3,7 +3,7 @@ export declare const LIVE_MCP_URL: string;
 export declare const SITE_MCP_URL: string;
 export declare const DISCLOSURE: string;
 
-/** The live connector's set_rules shape. */
+/** The live permissions shape. */
 export interface Rules {
   connectionId: string;
   agents: string[];
@@ -26,7 +26,7 @@ export interface Rules {
   [liveOnly: string]: unknown;
 }
 
-/** The live connector's send_trade order shape. */
+/** The live submit_existing_order order shape. */
 export interface Order {
   /** One stable id per trade; reuse it only to retry the same trade. */
   eventId: string;

@@ -76,7 +76,7 @@ export class Galore {
   openapi() { return this.#request('GET', '/openapi.json'); }
 }
 
-/** Build rules in the live set_rules shape. Live, connectionId comes from the brokerage tool. */
+/** Build rules in the live permissions shape. Live, connectionId comes from galore_connection. */
 export function makeRules({ agents, instruments, maxOrderUsd, maxDailyUsd, maxQuantity, connectionId = 'practice-account', maxOrdersPerDay = 10, sides = ['buy', 'sell'], timeInForce = ['day'], days = 30, confirmAboveUsd, maxPositionUsd }) {
   const rules = {
     connectionId, agents: [...agents], instruments: [...instruments].map(symbol => symbol.toUpperCase()), sides: [...sides], timeInForce: [...timeInForce],
@@ -88,7 +88,7 @@ export function makeRules({ agents, instruments, maxOrderUsd, maxDailyUsd, maxQu
   return rules;
 }
 
-/** Build an order in the live send_trade shape. Keep eventId stable for retries of the same trade. */
+/** Build an order in the live submit_existing_order shape. Keep eventId stable for retries of the same trade. */
 export function makeOrder({ instrument, side, quantity, limitPrice, eventId, connectionId = 'practice-account', timeInForce = 'day', validForMs = 60_000 }) {
   const id = eventId || `trade-${Math.random().toString(36).slice(2, 14)}`;
   return { eventId: id, connectionId, instrument: String(instrument).toUpperCase(), side, quantity, limitPrice, orderType: 'limit', timeInForce, validUntil: Date.now() + validForMs };

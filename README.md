@@ -4,7 +4,7 @@ Galore checks every trade an AI sends against rules a person approved once, befo
 
 > This is **Galore from [trygalore.com](https://trygalore.com)**, the AI trade-check service. It is not the GaLore PyTorch optimizer (`galore-torch`) or the `galore` spectroscopy package.
 
-The SDK talks to Galore's **hosted practice API**: no key, no account, nothing saved. `rules` and `order` follow the live connector's `set_rules` and `send_trade` schemas, so the same objects work there; the extra `agent` argument names the AI (live, its sign-in does).
+The SDK talks to Galore's **hosted practice API**: no key, no account, nothing saved. `rules` and `order` match the live `draft_existing_permissions` (`permissions`) and `submit_existing_order` (`order`) schemas, so the same objects work there; the extra `agent` argument names the AI (live, its sign-in does).
 
 | | Install | Source |
 | --- | --- | --- |
