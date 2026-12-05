@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "galore-sdk"
-version = "0.1.2"
+version = "0.1.3"
 description = "Galore AI trading guardrails API for Python (trygalore.com): check every AI agent trade against a person's rules before it reaches the brokerage. Hosted practice API, no key."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -17,6 +17,12 @@ classifiers = [
   "Intended Audience :: Financial and Insurance Industry",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Libraries :: Python Modules",
   "Topic :: Office/Business :: Financial :: Investment",
   "Typing :: Typed",
 ]
@@ -26,6 +32,8 @@ dependencies = []
 Homepage = "https://trygalore.com"
 Documentation = "https://trygalore.com/developers/sandbox"
 Source = "https://github.com/mehek-builds/galore-sdk"
+Issues = "https://github.com/mehek-builds/galore-sdk/issues"
+"Live API" = "https://connect.trygalore.com/connect/api"
 "API reference" = "https://trygalore.com/api/sandbox/openapi.json"
 
 [project.scripts]
