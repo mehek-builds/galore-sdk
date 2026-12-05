@@ -21,7 +21,7 @@ Options:
   --url <origin>   API origin (default https://connect.trygalore.com, or GALORE_URL)
   --json           Print raw JSON only
 
-The key comes from GALORE_API_KEY (sent only to ${'$'}{DEFAULT_ORIGIN}, or to GALORE_KEY_ORIGIN
+The key comes from GALORE_API_KEY (sent only to ${DEFAULT_ORIGIN}, or to GALORE_KEY_ORIGIN
 if you set it), or from the file galore login saves
 (${'$'}XDG_CONFIG_HOME/galore/credentials.json, mode 600). Manage and revoke keys at
 https://connect.trygalore.com/connect. Docs: https://trygalore.com/developers
