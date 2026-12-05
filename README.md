@@ -10,7 +10,7 @@ The SDK talks to Galore's **hosted practice API**: no key, no account, nothing s
 | --- | --- | --- |
 | Python | `pip install galore-sdk` | [python/](python/) |
 | JavaScript / TypeScript | `npm install galore-sdk` | [js/](js/) |
-| CLI | `npx galore-sdk check --symbol AAPL --qty 2 --price 190` | [js/src/cli.js](js/src/cli.js) |
+| CLI | `npx galore-sdk check ...` (practice), `npx galore-sdk login`, `tools`, `call` (live account) | [js/src/cli.js](js/src/cli.js), [js/src/live.js](js/src/live.js) |
 | Agent skill | `npx skills add mehek-builds/galore-sdk` | [skills/galore/SKILL.md](skills/galore/SKILL.md) |
 
 ## Quick start (no key)

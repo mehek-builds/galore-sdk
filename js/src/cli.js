@@ -1,15 +1,20 @@
 #!/usr/bin/env node
-// galore-sdk CLI: check a trade against a person's rules using Galore's hosted practice API (no key).
+// galore-sdk CLI: check a trade against a person's rules with Galore's hosted practice API (no key),
+// or use your own Galore account through the live API (galore login, then tools and call).
 import { readFile } from 'node:fs/promises';
 import { Galore, GaloreError, makeOrder } from './index.js';
+import { run as runLive, CliError, LIVE_COMMANDS, LIVE_HELP } from './live.js';
 
-const HELP = `Galore (trygalore.com): check an AI trade against a person's rules. Practice API, no key.
+const HELP = `Galore (trygalore.com): check every AI trade against a person's rules before it reaches the brokerage.
 
-Usage:
-  galore-sdk check --symbol AAPL --qty 2 --price 190 [--side buy|sell] [--agent ID] [--rules rules.json] [--json]
-  galore-sdk example            print example rules and an order as JSON
+Practice API (no key, nothing saved):
+  galore check --symbol AAPL --qty 2 --price 190 [--side buy|sell] [--agent ID] [--rules rules.json] [--json]
+  galore example            print example rules and an order as JSON
+  Practice exit codes: 0 allowed, 1 not allowed, 2 bad input.
 
-Docs: https://trygalore.com/developers/sandbox`;
+${LIVE_HELP}
+
+galore and galore-sdk are the same command. Docs: https://trygalore.com/developers/sandbox`;
 
 function parse(argv) {
   const [command, ...rest] = argv;
@@ -25,7 +30,15 @@ function parse(argv) {
 }
 
 async function main() {
-  const { command, flags } = parse(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  if (argv[0] === '--version' || argv[0] === '-v') { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); return 0; }
+  // The command is the first word that is not an option or an option's value, so `galore --json tools` works too.
+  const first = argv.find((a, i) => !a.startsWith('-') && !['--url', '--label'].includes(argv[i - 1]));
+  if (LIVE_COMMANDS.includes(first)) {
+    try { return await runLive(argv); }
+    catch (error) { console.error(`galore: ${error.message}`); return error instanceof CliError ? error.code : 1; }
+  }
+  const { command, flags } = parse(argv);
   if (!command || flags.help || command === 'help') { console.log(HELP); return 0; }
   const galore = new Galore();
   if (command === 'example') { console.log(JSON.stringify(await galore.exampleRules(), null, 2)); return 0; }
@@ -53,6 +66,7 @@ async function main() {
   return result.decision === 'allowed' ? 0 : 1;
 }
 
+process.stdout.on('error', error => { if (error.code === 'EPIPE') process.exit(0); throw error; });
 main().then(code => { process.exitCode = code; }, error => {
   console.error(`galore-sdk: ${error.message}${error instanceof GaloreError && error.field ? ` (${error.field})` : ''}`);
   process.exitCode = 2;
