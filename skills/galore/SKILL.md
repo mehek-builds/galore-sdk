@@ -1,0 +1,93 @@
+---
+name: galore
+description: Use when an AI agent trades, or a developer builds an AI that trades, and the trades must stay inside rules a person approved. Galore (trygalore.com, the AI trade-check service; not the GaLore PyTorch optimizer or the galore spectroscopy package) checks every AI trade against the person's rules before it reaches their brokerage (Alpaca, Robinhood, Interactive Brokers, Kalshi, Polymarket). Covers the free no-key practice API, the galore-sdk packages for Python and JavaScript, the live MCP connector, writing rules, and the hard limits on what an agent may do.
+---
+
+# Galore
+
+Galore checks every trade an AI sends against rules a person approved once, before the trade reaches their brokerage. It never picks trades, holds money or gives advice. If Galore lets through a trade the rules don't allow, that month is free.
+
+Name check: "Galore" here is trygalore.com. It is not `galore-torch` (the GaLore low-rank optimizer) and not the `galore` PyPI package (spectra broadening). The packages for this product are `galore-sdk` on PyPI and npm.
+
+## Pick the path
+
+| You want to | Use | Needs |
+| --- | --- | --- |
+| Try it now, build an example, write tests | Practice API, `https://trygalore.com/api/sandbox` | Nothing. No key, no account, nothing saved |
+| Use it from code | `pip install galore-sdk` or `npm install galore-sdk` | Nothing for practice checks |
+| Check real trades from Claude, ChatGPT or another MCP client | Live connector, `https://connect.trygalore.com/mcp` | A Galore account ($19 a month); the person signs in and approves rules in their browser |
+| Search the docs | `https://trygalore.com/mcp` (read-only, no sign-in) or `https://trygalore.com/llms.txt` | Nothing |
+
+## Practice API in one call
+
+```bash
+curl -s https://trygalore.com/api/sandbox/example-rules        # valid rules + order to start from
+curl -s https://trygalore.com/api/sandbox/check \
+  -H 'Content-Type: application/json' \
+  -d '{"rules":{"agents":["my-trading-agent"],"instruments":["AAPL"],"sides":["buy"],"timeInForce":["day"],"maxQuantity":10,"maxOrderUsd":2000,"maxDailySubmittedUsd":5000,"maxOrdersPerDay":10,"expiresAt":4102444800000},"order":{"eventId":"trade-0001","agent":"my-trading-agent","instrument":"AAPL","side":"buy","quantity":2,"limitPrice":190,"timeInForce":"day"}}'
+```
+
+The answer has `decision` (`allowed`, `stopped`, `held` or `needs_person`), a one-line `summary`, and `checks`: every rule with `passed` and a plain `detail`. Every response carries `practice: true`. OpenAPI: `https://trygalore.com/api/sandbox/openapi.json`.
+
+## Python
+
+```python
+from galore_sdk import Galore
+
+galore = Galore()                       # practice API, no key
+start = galore.example_rules()          # {"rules": {...}, "order": {...}}
+result = galore.check(start["rules"], start["order"])
+print(result["decision"], result["summary"])
+for check in result["checks"]:
+    print(check["rule"], check["passed"], check["detail"])
+```
+
+## JavaScript / TypeScript
+
+```js
+import { Galore } from 'galore-sdk';
+
+const galore = new Galore();            // practice API, no key
+const { rules, order } = await galore.exampleRules();
+const result = await galore.check(rules, order);
+console.log(result.decision, result.summary);
+```
+
+CLI: `npx galore-sdk check --symbol AAPL --side buy --qty 2 --price 190`.
+
+## Rule fields
+
+Same names as the live connector's `set_rules`, so code moves to the live service unchanged.
+
+- `agents`: ids of the AIs allowed to trade. `instruments`: allowed symbols. `sides`: `buy`, `sell`. `timeInForce`: for example `day`.
+- `maxQuantity`, `maxOrderUsd`: most per trade. `maxDailySubmittedUsd`, `maxOrdersPerDay`: most per day.
+- `expiresAt`: Unix epoch milliseconds. Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`, `connectionId`.
+
+Order fields: `eventId` (one stable id per trade; reuse it only to retry that same trade), `agent`, `instrument`, `side`, `quantity`, `limitPrice`, `orderType` (`limit` only), `timeInForce`, optional `validUntil` (ms, at most five minutes ahead).
+
+Optional `context` says what already happened today: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`.
+
+## Live connector steps
+
+1. `brokerage`: see the connected brokerage.
+2. `status`: saved rules. If none fit, `set_rules`, then `ask_to_approve` and give the person the link.
+3. `check_trade` and show its link, or `send_trade` under approved rules; then `trade_status`.
+4. Night Stop (overnight stop-loss): `set_night_stop`, then `turn_on_night_stop`. `stop_new_buys` stops all new buys.
+
+## Hard rules for agents
+
+- Only the person approves rules, in their own browser. An agent cannot approve, widen or extend them.
+- Never ask for passwords, brokerage keys or codes in chat.
+- Never get around a stop or a refusal by changing the trade's wording or splitting it.
+- Never resend a trade whose result is uncertain. Read its status; resending with the same `eventId` is held as a duplicate.
+- An allowed trade is not a fill until the brokerage says so.
+
+## Pricing
+
+Practice API and SDKs: free. Live trade checks: Galore membership, $19 a month, Night Stop included, never a cut of trades. Business and app pricing: custom (`https://trygalore.com/contact`).
+
+## Links
+
+- Docs: https://trygalore.com/developers and https://trygalore.com/developers/sandbox
+- Everything as Markdown: https://trygalore.com/llms-full.txt
+- SDK source: https://github.com/mehek-builds/galore-sdk

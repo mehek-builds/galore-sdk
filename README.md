@@ -1,0 +1,58 @@
+# Galore SDKs and agent skill
+
+Galore checks every trade an AI sends against rules a person approved once, before the trade reaches their brokerage (Alpaca, Robinhood, Interactive Brokers, Kalshi, Polymarket). It never picks trades, holds money or gives advice.
+
+> This is **Galore from [trygalore.com](https://trygalore.com)**, the AI trade-check service. It is not the GaLore PyTorch optimizer (`galore-torch`) or the `galore` spectroscopy package.
+
+The SDK talks to Galore's **hosted practice API**: no key, no account, nothing saved. It uses the same rule and order fields as the live connector, so code you write here moves to real trades unchanged.
+
+| | Install | Source |
+| --- | --- | --- |
+| Python | `pip install galore-sdk` | [python/](python/) |
+| JavaScript / TypeScript | `npm install galore-sdk` | [js/](js/) |
+| CLI | `npx galore-sdk check --symbol AAPL --qty 2 --price 190` | [js/src/cli.js](js/src/cli.js) |
+| Agent skill | `npx skills add mehek-builds/galore-sdk` | [skills/galore/SKILL.md](skills/galore/SKILL.md) |
+
+## Quick start (no key)
+
+```bash
+curl -s https://trygalore.com/api/sandbox/example-rules
+```
+
+```python
+from galore_sdk import Galore
+
+galore = Galore()
+start = galore.example_rules()
+result = galore.check(start["rules"], start["order"])
+print(result["decision"], result["summary"])   # allowed | stopped | held | needs_person
+```
+
+```js
+import { Galore } from 'galore-sdk';
+
+const galore = new Galore();
+const { rules, order } = await galore.exampleRules();
+console.log((await galore.check(rules, order)).decision);
+```
+
+## Real trades
+
+Add `https://connect.trygalore.com/mcp` to your AI as an MCP connector and sign in with a Galore account. The person approves the rules once, in their own browser. Every trade is then checked before it reaches the brokerage.
+
+## Pricing
+
+The practice API, SDKs and skill are free. Live trade checks need a Galore membership: $19 a month, Night Stop included, never a cut of trades. Business pricing is custom.
+
+## Docs
+
+- [Practice API and SDKs](https://trygalore.com/developers/sandbox) · [OpenAPI](https://trygalore.com/api/sandbox/openapi.json) · [Developer docs](https://trygalore.com/developers) · [llms.txt](https://trygalore.com/llms.txt)
+
+## Tests
+
+```bash
+cd js && npm test                              # against production
+cd python && PYTHONPATH=src python3 -m unittest discover -s tests
+```
+
+Set `GALORE_BASE_URL` to test against another copy of the practice API.

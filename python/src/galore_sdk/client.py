@@ -1,0 +1,129 @@
+"""HTTP client for the Galore practice API. Standard library only."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Dict, Iterable, Mapping, Optional
+
+DEFAULT_BASE_URL = "https://trygalore.com/api/sandbox"
+LIVE_MCP_URL = "https://connect.trygalore.com/mcp"
+SITE_MCP_URL = "https://trygalore.com/mcp"
+USER_AGENT = "galore-sdk-python/0.1.0"
+
+Json = Dict[str, Any]
+
+
+class GaloreError(Exception):
+    """Raised when the API refuses a request. ``field`` names the bad input, when there is one."""
+
+    def __init__(self, message: str, *, status: Optional[int] = None, code: Optional[str] = None, field: Optional[str] = None, body: Any = None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.field = field
+        self.body = body
+
+
+class Galore:
+    """Client for Galore's hosted practice API.
+
+    Args:
+        base_url: Defaults to ``GALORE_BASE_URL`` or https://trygalore.com/api/sandbox.
+        timeout: Seconds per request.
+    """
+
+    def __init__(self, base_url: Optional[str] = None, timeout: float = 15.0):
+        self.base_url = (base_url or os.environ.get("GALORE_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+        self.timeout = timeout
+
+    def _request(self, method: str, path: str, body: Optional[Mapping[str, Any]] = None) -> Json:
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(
+            self.base_url + path,
+            data=data,
+            method=method,
+            headers={"Accept": "application/json", "Content-Type": "application/json", "User-Agent": USER_AGENT},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            raw = error.read().decode("utf-8", "replace")
+            try:
+                payload = json.loads(raw)
+            except ValueError:
+                payload = {"error": {"message": raw or error.reason}}
+            detail = payload.get("error", {}) if isinstance(payload, dict) else {}
+            raise GaloreError(detail.get("message") or f"HTTP {error.code}", status=error.code, code=detail.get("code"), field=detail.get("field"), body=payload) from None
+        except urllib.error.URLError as error:
+            raise GaloreError(f"Could not reach {self.base_url}: {error.reason}") from None
+
+    def overview(self) -> Json:
+        """What the practice API is, with a working example."""
+        return self._request("GET", "")
+
+    def example_rules(self) -> Json:
+        """A valid ``{"rules": ..., "order": ...}`` pair to start from. The rules expire in 30 days."""
+        return self._request("GET", "/example-rules")
+
+    def check(self, rules: Mapping[str, Any], order: Mapping[str, Any], context: Optional[Mapping[str, Any]] = None) -> Json:
+        """Check one trade against rules.
+
+        Returns a dict with ``decision`` (``allowed``, ``stopped``, ``held`` or ``needs_person``), ``summary``,
+        ``orderValueUsd`` and ``checks`` (every rule with ``passed`` and ``detail``). Raises GaloreError on bad input.
+        """
+        body: Dict[str, Any] = {"rules": dict(rules), "order": dict(order)}
+        if context:
+            body["context"] = dict(context)
+        return self._request("POST", "/check", body)
+
+    def openapi(self) -> Json:
+        """The OpenAPI 3.1 document for this API."""
+        return self._request("GET", "/openapi.json")
+
+
+def make_rules(
+    *,
+    agents: Iterable[str],
+    instruments: Iterable[str],
+    max_order_usd: float,
+    max_daily_usd: float,
+    max_quantity: float,
+    max_orders_per_day: int = 10,
+    sides: Iterable[str] = ("buy", "sell"),
+    time_in_force: Iterable[str] = ("day",),
+    days: float = 30,
+    confirm_above_usd: Optional[float] = None,
+    max_position_usd: Optional[float] = None,
+) -> Json:
+    """Build a rules dict with the live connector's field names."""
+    rules: Json = {
+        "agents": list(agents),
+        "instruments": [symbol.upper() for symbol in instruments],
+        "sides": list(sides),
+        "timeInForce": list(time_in_force),
+        "maxQuantity": max_quantity,
+        "maxOrderUsd": max_order_usd,
+        "maxDailySubmittedUsd": max_daily_usd,
+        "maxOrdersPerDay": max_orders_per_day,
+        "expiresAt": int((time.time() + days * 86400) * 1000),
+    }
+    if confirm_above_usd is not None:
+        rules["confirmAboveUsd"] = confirm_above_usd
+    if max_position_usd is not None:
+        rules["maxPositionUsd"] = max_position_usd
+    return rules
+
+
+def check(rules: Mapping[str, Any], order: Mapping[str, Any], context: Optional[Mapping[str, Any]] = None) -> Json:
+    """Shortcut for ``Galore().check(...)``."""
+    return Galore().check(rules, order, context)
+
+
+def example_rules() -> Json:
+    """Shortcut for ``Galore().example_rules()``."""
+    return Galore().example_rules()

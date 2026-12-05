@@ -1,0 +1,21 @@
+{
+  "name": "galore-sdk",
+  "version": "0.1.0",
+  "description": "JavaScript SDK for Galore (trygalore.com): check every AI trade against a person's rules before it reaches the brokerage. Hosted practice API, no key.",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" }
+  },
+  "bin": { "galore-sdk": "./src/cli.js", "galore": "./src/cli.js" },
+  "files": ["src", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test test/*.test.js" },
+  "keywords": ["galore", "trygalore", "ai-trading", "trading-agent", "pre-trade-check", "risk-rules", "mcp", "brokerage", "guardrails"],
+  "homepage": "https://trygalore.com/developers/sandbox",
+  "repository": { "type": "git", "url": "git+https://github.com/mehek-builds/galore-sdk.git", "directory": "js" },
+  "bugs": "https://github.com/mehek-builds/galore-sdk/issues",
+  "license": "MIT",
+  "author": "Galore <mehekbuilds@gmail.com>"
+}
