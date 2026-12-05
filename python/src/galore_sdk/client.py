@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, Mapping, Optional
 DEFAULT_BASE_URL = "https://trygalore.com/api/sandbox"
 LIVE_MCP_URL = "https://connect.trygalore.com/mcp"
 SITE_MCP_URL = "https://trygalore.com/mcp"
-USER_AGENT = "galore-sdk-python/0.1.0"
+USER_AGENT = "galore-sdk-python/0.1.1"
 DISCLOSURE = "Existing connection. Limit orders only. Broker approvals remain in force. No guaranteed fill or autonomous stop protection."
 
 Json = Dict[str, Any]
