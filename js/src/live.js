@@ -6,7 +6,7 @@ import { homedir, platform } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 export const DEFAULT_ORIGIN = 'https://connect.trygalore.com';
 export const LIVE_COMMANDS = ['login', 'logout', 'whoami', 'tools', 'call', 'openapi'];
 export const LIVE_HELP = `Live API (your Galore account, connect.trygalore.com):

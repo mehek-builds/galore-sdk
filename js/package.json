@@ -1,7 +1,7 @@
 {
   "name": "galore-sdk",
-  "version": "0.2.0",
-  "description": "JavaScript SDK for Galore (trygalore.com): check every AI trade against a person's rules before it reaches the brokerage. Hosted practice API with no key, and a galore CLI for your live account (galore login, tools, call).",
+  "version": "0.2.1",
+  "description": "Galore AI trading guardrails API for JavaScript (trygalore.com): check every AI agent trade against a person's rules before it reaches the brokerage. Hosted practice API with no key, and a galore CLI for your live account (galore login, tools, call).",
   "type": "module",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
@@ -12,7 +12,7 @@
   "files": ["src", "README.md", "LICENSE"],
   "engines": { "node": ">=18" },
   "scripts": { "test": "node --test test/*.test.js" },
-  "keywords": ["galore", "trygalore", "cli", "ai-trading", "trading-agent", "pre-trade-check", "risk-rules", "mcp", "brokerage", "guardrails"],
+  "keywords": ["galore", "trygalore", "cli", "ai-trading", "trading-agent", "pre-trade-check", "risk-rules", "mcp", "brokerage", "guardrails", "ai trading guardrails", "trading guardrails api", "agent trading guardrails", "trading bot", "alpaca", "kill switch", "audit log"],
   "homepage": "https://trygalore.com/developers/sandbox",
   "repository": { "type": "git", "url": "git+https://github.com/mehek-builds/galore-sdk.git", "directory": "js" },
   "bugs": "https://github.com/mehek-builds/galore-sdk/issues",
