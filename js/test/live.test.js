@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, statSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, statSync, readFileSync, existsSync, writeFileSync, symlinkSync, mkdirSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run, origin, CliError } from '../src/live.js';
@@ -80,4 +80,40 @@ test('the galore command routes live commands and keeps practice ones', async ()
   await assert.rejects(run(process.execPath, ['src/cli.js', 'whoami'], { env }), error => error.code === 1 && /galore login/.test(error.stderr));
   const version = await run(process.execPath, ['src/cli.js', '--version']);
   assert.equal(version.stdout.trim(), JSON.parse(readFileSync('package.json', 'utf8')).version);
+});
+
+test('review fixes: env key stays on its origin, atomic 600 save over a symlink, retries a network blip, strict options', async () => {
+  const h = harness({ '/v1/connection': [200, { account_id: 'a' }] });
+  h.env.GALORE_API_KEY = 'k';
+  await assert.rejects(run(['whoami', '--url', 'https://evil.example'], { env: h.env, fetchImpl: async () => { throw new Error('must not be called'); }, out: () => {}, err: () => {} }), /only sent to https:\/\/connect\.trygalore\.com/);
+  h.env.GALORE_KEY_ORIGIN = 'http://localhost:9'; await assert.rejects(run(['whoami'], { env: h.env, out: () => {}, err: () => {} }), /GALORE_KEY_ORIGIN/);
+  await assert.rejects(run(['login', '--label', '--no-browser'], { env: h.env, out: () => {}, err: () => {} }), /--label needs a value/);
+
+  let polls = 0;
+  const g = harness({
+    '/connect/device/start': [200, { device_code: 'd', user_code: 'U', verification_uri_complete: `${BASE}/connect/device?code=U`, interval: 5, expires_in: 900 }],
+    '/connect/device/poll': () => { if (++polls === 1) throw new TypeError('fetch failed'); return [200, { api_key: 'ns_live_x', agent_id: 'a' }]; },
+  });
+  const dir = join(g.env.XDG_CONFIG_HOME, 'galore'); mkdirSync(dir, { mode: 0o755 });
+  const target = join(g.env.XDG_CONFIG_HOME, 'elsewhere.txt'); writeFileSync(target, 'keep', { mode: 0o644 });
+  symlinkSync(target, join(dir, 'credentials.json'));
+  assert.equal(await g.go(['login']), 0);
+  assert.equal(readFileSync(target, 'utf8'), 'keep'); assert.equal(statSync(target).mode & 0o777, 0o644);
+  assert.ok(!lstatSync(join(dir, 'credentials.json')).isSymbolicLink());
+  assert.equal(statSync(join(dir, 'credentials.json')).mode & 0o777, 0o600);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+
+  const html = harness({ '/v1/tools': () => [200, '<html>'] });
+  html.env.GALORE_API_KEY = 'k';
+  const htmlRun = run(['tools'], { env: html.env, out: () => {}, err: () => {}, fetchImpl: async () => new Response('<html>wifi login</html>', { status: 200 }) });
+  await assert.rejects(htmlRun, /did not answer with JSON/);
+  const bad = harness({ '/connect/device/start': [200, null] });
+  await assert.rejects(bad.go(['login']), /Unexpected answer/);
+});
+
+test('options may come before a live command', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const env = { ...process.env, XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), 'galore-cli-')), GALORE_API_KEY: '' };
+  await assert.rejects(promisify(execFile)(process.execPath, ['src/cli.js', '--json', 'whoami'], { env }), error => error.code === 1 && /galore login/.test(error.stderr));
 });

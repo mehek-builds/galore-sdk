@@ -1,11 +1,13 @@
 // Live Galore API commands for the galore CLI: login, whoami, tools, call, openapi, logout.
 // Talks to connect.trygalore.com/v1 with a key the person approves in their browser. Node 18+ fetch only.
-import { mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync, renameSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { homedir, platform } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
+export const DEFAULT_ORIGIN = 'https://connect.trygalore.com';
 export const LIVE_COMMANDS = ['login', 'logout', 'whoami', 'tools', 'call', 'openapi'];
 export const LIVE_HELP = `Live API (your Galore account, connect.trygalore.com):
   galore login [--label <name>] [--no-browser]   Approve a new API key in your browser and save it
@@ -19,7 +21,8 @@ Options:
   --url <origin>   API origin (default https://connect.trygalore.com, or GALORE_URL)
   --json           Print raw JSON only
 
-The key comes from GALORE_API_KEY, or from the file galore login saves
+The key comes from GALORE_API_KEY (sent only to ${'$'}{DEFAULT_ORIGIN}, or to GALORE_KEY_ORIGIN
+if you set it), or from the file galore login saves
 (${'$'}XDG_CONFIG_HOME/galore/credentials.json, mode 600). Manage and revoke keys at
 https://connect.trygalore.com/connect. Docs: https://trygalore.com/developers
 
@@ -30,7 +33,7 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--no-browser' || a === '--json' || a === '--help' || a === '-h' || a === '--version' || a === '-v') opts[a.replace(/^-+/, '')] = true;
-    else if (a === '--url' || a === '--label') { if (i + 1 >= argv.length) throw new CliError(`${a} needs a value`); opts[a.slice(2)] = argv[++i]; }
+    else if (a === '--url' || a === '--label') { if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new CliError(`${a} needs a value`); opts[a.slice(2)] = argv[++i]; }
     else if (a.startsWith('--url=') || a.startsWith('--label=')) { const [k, ...v] = a.slice(2).split('='); opts[k] = v.join('='); }
     else opts._.push(a);
   }
@@ -48,7 +51,12 @@ export const credentialsPath = (env = process.env) => join(env.XDG_CONFIG_HOME |
 
 function readSaved(env) { try { return JSON.parse(readFileSync(credentialsPath(env), 'utf8')); } catch { return undefined; } }
 function apiKey(env, base) {
-  if (env.GALORE_API_KEY) return env.GALORE_API_KEY;
+  if (env.GALORE_API_KEY) {
+    // A stray GALORE_URL must never receive a key that can place trades.
+    const allowed = env.GALORE_KEY_ORIGIN ? origin(env.GALORE_KEY_ORIGIN) : DEFAULT_ORIGIN;
+    if (base !== allowed) throw new CliError(`GALORE_API_KEY is only sent to ${allowed}. Set GALORE_KEY_ORIGIN=${base} to use it here.`);
+    return env.GALORE_API_KEY;
+  }
   const saved = readSaved(env);
   if (saved?.api_key && saved.origin === base) return saved.api_key;
   throw new CliError(`No key for ${base}. Run: galore login`);
@@ -57,7 +65,7 @@ function apiKey(env, base) {
 async function request(base, path, { method = 'GET', body, key, fetchImpl = fetch } = {}) {
   const res = await fetchImpl(base + path, { method, headers: { accept: 'application/json', 'user-agent': `galore-sdk-cli/${VERSION}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await res.text();
-  let value; try { value = text ? JSON.parse(text) : null; } catch { value = { error: 'not_json', message: text.slice(0, 300) }; }
+  let value; try { value = text ? JSON.parse(text) : null; } catch { throw new CliError(`${base}${path} did not answer with JSON (HTTP ${res.status}). Check the URL or your network.`); }
   return { status: res.status, headers: res.headers, value };
 }
 function fail(r) {
@@ -83,19 +91,26 @@ export async function run(argv, { env = process.env, out = s => process.stdout.w
     const start = await request(base, '/connect/device/start', { method: 'POST', body: { label: opts.label || 'Galore CLI' }, fetchImpl });
     if (start.status !== 200) fail(start);
     const device = start.value;
-    if (new URL(device.verification_uri_complete).origin !== base) throw new CliError('The approval link points somewhere else. Stopping.');
+    if (!device || typeof device.device_code !== 'string' || typeof device.verification_uri_complete !== 'string' || typeof device.user_code !== 'string') throw new CliError('Unexpected answer from the login service. Try again later.');
+    let link; try { link = new URL(device.verification_uri_complete); } catch { throw new CliError('The approval link is not a URL. Stopping.'); }
+    if (link.origin !== base) throw new CliError('The approval link points somewhere else. Stopping.');
     err(`Open ${device.verification_uri_complete}\nCheck that the page shows code ${device.user_code}, then approve.`);
     if (!opts['no-browser'] && !env.SSH_CONNECTION && !env.CI) browser(device.verification_uri_complete);
     let interval = Math.max(5, Number(device.interval) || 5) * 1000;
     const deadline = Date.now() + Math.min(Number(device.expires_in) || 900, 900) * 1000;
     while (Date.now() < deadline) {
       await wait(interval);
-      const poll = await request(base, '/connect/device/poll', { method: 'POST', body: { device_code: device.device_code }, fetchImpl });
+      let poll;
+      try { poll = await request(base, '/connect/device/poll', { method: 'POST', body: { device_code: device.device_code }, fetchImpl }); }
+      catch (error) { if (error instanceof CliError) throw error; continue; }   // a network blip: keep waiting until the deadline
       if (poll.status === 200 && poll.value?.api_key) {
         const file = credentialsPath(env);
         mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-        writeFileSync(file, JSON.stringify({ origin: base, api_key: poll.value.api_key, agent_id: poll.value.agent_id, saved_at: new Date().toISOString() }, null, 2) + '\n', { mode: 0o600 });
-        chmodSync(file, 0o600);
+        try { chmodSync(dirname(file), 0o700); } catch { /* not ours to change; the file itself is 600 */ }
+        // New file, created 600, then renamed over the old one: never world-readable, and a symlink is replaced, not followed.
+        const temp = join(dirname(file), `.credentials.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+        writeFileSync(temp, JSON.stringify({ origin: base, api_key: poll.value.api_key, agent_id: poll.value.agent_id, saved_at: new Date().toISOString() }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+        renameSync(temp, file);
         err(`Connected. Key saved to ${file}`);
         print({ agent_id: poll.value.agent_id, origin: base });
         return 0;

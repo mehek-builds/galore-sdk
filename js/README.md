@@ -46,7 +46,7 @@ npx galore-sdk openapi     # the live API's OpenAPI description
 npx galore-sdk logout      # forget the saved key; revoke keys at connect.trygalore.com/connect
 ```
 
-`login` saves the key to `$XDG_CONFIG_HOME/galore/credentials.json` (default `~/.config/galore`) with file mode 600 and never prints it; `GALORE_API_KEY` overrides it. Live exit codes: `0` done, `1` error, `2` the tool refused (HTTP 422, reason on stderr), `3` rate limited (the message says how long to wait). Practice `check` exits `0` allowed, `1` not allowed, `2` bad input.
+`login` saves the key to `$XDG_CONFIG_HOME/galore/credentials.json` (default `~/.config/galore`) with file mode 600 and never prints it; `GALORE_API_KEY` overrides it and is only sent to connect.trygalore.com (or `GALORE_KEY_ORIGIN`). Live exit codes: `0` done, `1` error, `2` the tool refused (HTTP 422, reason on stderr), `3` rate limited (the message says how long to wait). Practice `check` exits `0` allowed, `1` not allowed, `2` bad input.
 
 Errors throw `GaloreError` with `.status`, `.code` and `.field` (the bad input). Node.js 18+, browsers and edge runtimes. No dependencies; TypeScript types included.
 

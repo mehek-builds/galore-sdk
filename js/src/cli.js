@@ -32,7 +32,9 @@ function parse(argv) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === '--version' || argv[0] === '-v') { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); return 0; }
-  if (LIVE_COMMANDS.includes(argv[0])) {
+  // The command is the first word that is not an option or an option's value, so `galore --json tools` works too.
+  const first = argv.find((a, i) => !a.startsWith('-') && !['--url', '--label'].includes(argv[i - 1]));
+  if (LIVE_COMMANDS.includes(first)) {
     try { return await runLive(argv); }
     catch (error) { console.error(`galore: ${error.message}`); return error instanceof CliError ? error.code : 1; }
   }
