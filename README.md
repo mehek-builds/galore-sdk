@@ -2,7 +2,7 @@
 
 Galore checks every trade an AI sends against rules a person approved once, before the trade reaches their brokerage (Alpaca, Robinhood, Interactive Brokers, Kalshi, Polymarket). It never picks trades, holds money or gives advice.
 
-> This is **Galore from [trygalore.com](https://trygalore.com)**, the AI trade-check service. It is not the GaLore PyTorch optimizer (`galore-torch`) or the `galore` spectroscopy package.
+> This is **Galore from [trygalore.com](https://trygalore.com)**, the AI trade-check service. Docs: [trygalore.com/sdk](https://trygalore.com/sdk). It is not the GaLore PyTorch optimizer (`galore-torch`) or the `galore` spectroscopy package.
 
 The SDK talks to Galore's **hosted practice API**: no key, no account, nothing saved. `rules` and `order` match the live `draft_existing_permissions` (`permissions`) and `submit_existing_order` (`order`) schemas, so the same objects work there; the extra `agent` argument names the AI (live, its sign-in does).
 
