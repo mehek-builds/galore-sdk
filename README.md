@@ -4,7 +4,7 @@ Galore checks every trade an AI sends against rules a person approved once, befo
 
 > This is **Galore from [trygalore.com](https://trygalore.com)**, the AI trade-check service. It is not the GaLore PyTorch optimizer (`galore-torch`) or the `galore` spectroscopy package.
 
-The SDK talks to Galore's **hosted practice API**: no key, no account, nothing saved. It uses the same rule and order fields as the live connector, so code you write here moves to real trades unchanged.
+The SDK talks to Galore's **hosted practice API**: no key, no account, nothing saved. `rules` and `order` follow the live connector's `set_rules` and `send_trade` schemas, so the same objects work there; the extra `agent` argument names the AI (live, its sign-in does).
 
 | | Install | Source |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ from galore_sdk import Galore
 
 galore = Galore()
 start = galore.example_rules()
-result = galore.check(start["rules"], start["order"])
+result = galore.check(start["agent"], start["rules"], start["order"])
 print(result["decision"], result["summary"])   # allowed | stopped | held | needs_person
 ```
 
@@ -32,8 +32,8 @@ print(result["decision"], result["summary"])   # allowed | stopped | held | need
 import { Galore } from 'galore-sdk';
 
 const galore = new Galore();
-const { rules, order } = await galore.exampleRules();
-console.log((await galore.check(rules, order)).decision);
+const { agent, rules, order } = await galore.exampleRules();
+console.log((await galore.check(agent, rules, order)).decision);
 ```
 
 ## Real trades

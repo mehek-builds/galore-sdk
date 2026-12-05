@@ -13,6 +13,7 @@ DEFAULT_BASE_URL = "https://trygalore.com/api/sandbox"
 LIVE_MCP_URL = "https://connect.trygalore.com/mcp"
 SITE_MCP_URL = "https://trygalore.com/mcp"
 USER_AGENT = "galore-sdk-python/0.1.0"
+DISCLOSURE = "Existing connection. Limit orders only. Broker approvals remain in force. No guaranteed fill or autonomous stop protection."
 
 Json = Dict[str, Any]
 
@@ -50,7 +51,11 @@ class Galore:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return json.loads(response.read().decode("utf-8"))
+                raw = response.read().decode("utf-8")
+            try:
+                return json.loads(raw)
+            except ValueError:
+                raise GaloreError(f"Expected JSON from {self.base_url}, got: {raw[:200]}") from None
         except urllib.error.HTTPError as error:
             raw = error.read().decode("utf-8", "replace")
             try:
@@ -61,22 +66,26 @@ class Galore:
             raise GaloreError(detail.get("message") or f"HTTP {error.code}", status=error.code, code=detail.get("code"), field=detail.get("field"), body=payload) from None
         except urllib.error.URLError as error:
             raise GaloreError(f"Could not reach {self.base_url}: {error.reason}") from None
+        except (TimeoutError, OSError) as error:
+            raise GaloreError(f"Could not reach {self.base_url}: {error}") from None
 
     def overview(self) -> Json:
         """What the practice API is, with a working example."""
         return self._request("GET", "")
 
     def example_rules(self) -> Json:
-        """A valid ``{"rules": ..., "order": ...}`` pair to start from. The rules expire in 30 days."""
+        """A valid request body: ``{"agent": ..., "rules": ..., "order": ...}``. The order is good for one minute."""
         return self._request("GET", "/example-rules")
 
-    def check(self, rules: Mapping[str, Any], order: Mapping[str, Any], context: Optional[Mapping[str, Any]] = None) -> Json:
-        """Check one trade against rules.
+    def check(self, agent: str, rules: Mapping[str, Any], order: Mapping[str, Any], context: Optional[Mapping[str, Any]] = None) -> Json:
+        """Check one trade by ``agent`` (the AI sending it) against rules.
+
+        ``rules`` and ``order`` follow the live connector's set_rules and send_trade schemas; see make_rules and make_order.
 
         Returns a dict with ``decision`` (``allowed``, ``stopped``, ``held`` or ``needs_person``), ``summary``,
         ``orderValueUsd`` and ``checks`` (every rule with ``passed`` and ``detail``). Raises GaloreError on bad input.
         """
-        body: Dict[str, Any] = {"rules": dict(rules), "order": dict(order)}
+        body: Dict[str, Any] = {"agent": agent, "rules": dict(rules), "order": dict(order)}
         if context:
             body["context"] = dict(context)
         return self._request("POST", "/check", body)
@@ -89,6 +98,7 @@ class Galore:
 def make_rules(
     *,
     agents: Iterable[str],
+    connection_id: str = "practice-account",
     instruments: Iterable[str],
     max_order_usd: float,
     max_daily_usd: float,
@@ -100,8 +110,9 @@ def make_rules(
     confirm_above_usd: Optional[float] = None,
     max_position_usd: Optional[float] = None,
 ) -> Json:
-    """Build a rules dict with the live connector's field names."""
+    """Build a rules dict in the live connector's set_rules shape. Live, connection_id comes from the brokerage tool."""
     rules: Json = {
+        "connectionId": connection_id,
         "agents": list(agents),
         "instruments": [symbol.upper() for symbol in instruments],
         "sides": list(sides),
@@ -110,7 +121,9 @@ def make_rules(
         "maxOrderUsd": max_order_usd,
         "maxDailySubmittedUsd": max_daily_usd,
         "maxOrdersPerDay": max_orders_per_day,
+        "maxSnapshotAgeMs": 5000,
         "expiresAt": int((time.time() + days * 86400) * 1000),
+        "disclosure": DISCLOSURE,
     }
     if confirm_above_usd is not None:
         rules["confirmAboveUsd"] = confirm_above_usd
@@ -119,9 +132,36 @@ def make_rules(
     return rules
 
 
-def check(rules: Mapping[str, Any], order: Mapping[str, Any], context: Optional[Mapping[str, Any]] = None) -> Json:
+def make_order(
+    *,
+    instrument: str,
+    side: str,
+    quantity: float,
+    limit_price: float,
+    event_id: Optional[str] = None,
+    connection_id: str = "practice-account",
+    time_in_force: str = "day",
+    valid_for_seconds: float = 60,
+) -> Json:
+    """Build an order in the live send_trade shape. Keep event_id stable for retries of the same trade."""
+    import uuid
+
+    return {
+        "eventId": event_id or f"trade-{uuid.uuid4().hex[:12]}",
+        "connectionId": connection_id,
+        "instrument": instrument.upper(),
+        "side": side,
+        "quantity": quantity,
+        "limitPrice": limit_price,
+        "orderType": "limit",
+        "timeInForce": time_in_force,
+        "validUntil": int((time.time() + valid_for_seconds) * 1000),
+    }
+
+
+def check(agent: str, rules: Mapping[str, Any], order: Mapping[str, Any], context: Optional[Mapping[str, Any]] = None) -> Json:
     """Shortcut for ``Galore().check(...)``."""
-    return Galore().check(rules, order, context)
+    return Galore().check(agent, rules, order, context)
 
 
 def example_rules() -> Json:

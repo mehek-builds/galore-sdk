@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // galore-sdk CLI: check a trade against a person's rules using Galore's hosted practice API (no key).
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
-import { Galore, GaloreError } from './index.js';
+import { Galore, GaloreError, makeOrder } from './index.js';
 
 const HELP = `Galore (trygalore.com): check an AI trade against a person's rules. Practice API, no key.
 
@@ -33,17 +32,19 @@ async function main() {
   if (command !== 'check') { console.error(HELP); return 2; }
   for (const key of ['symbol', 'qty', 'price']) if (flags[key] === undefined) { console.error(`galore-sdk: --${key} is required\n\n${HELP}`); return 2; }
   const agent = flags.agent || 'my-trading-agent';
+  const qty = Number(flags.qty);
+  const price = Number(flags.price);
+  if (!(Number.isFinite(qty) && qty > 0 && Number.isFinite(price) && price > 0)) { console.error('galore-sdk: --qty and --price must be numbers above 0'); return 2; }
   let rules;
-  if (flags.rules) rules = JSON.parse(await readFile(flags.rules, 'utf8'));
-  else {
+  if (flags.rules) {
+    try { rules = JSON.parse(await readFile(flags.rules, 'utf8')); }
+    catch (error) { console.error(`galore-sdk: could not read --rules: ${error.message}`); return 2; }
+  } else {
     rules = (await galore.exampleRules()).rules;
     if (!rules.agents.includes(agent)) rules.agents.push(agent);
   }
-  const order = {
-    eventId: `cli-${randomUUID().slice(0, 12)}`, agent, instrument: String(flags.symbol).toUpperCase(), side: flags.side || 'buy',
-    quantity: Number(flags.qty), limitPrice: Number(flags.price), orderType: 'limit', timeInForce: 'day', validUntil: Date.now() + 60_000,
-  };
-  const result = await galore.check(rules, order);
+  const order = makeOrder({ instrument: flags.symbol, side: flags.side || 'buy', quantity: qty, limitPrice: price, connectionId: rules.connectionId || 'practice-account' });
+  const result = await galore.check(agent, rules, order);
   if (flags.json) console.log(JSON.stringify(result, null, 2));
   else {
     console.log(`${result.decision.toUpperCase()}: ${result.summary}`);

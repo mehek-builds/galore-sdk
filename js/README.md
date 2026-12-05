@@ -4,14 +4,14 @@ Galore checks every trade an AI sends against rules a person approved once, befo
 
 > This is **Galore from [trygalore.com](https://trygalore.com)**, the AI trade-check service. It is not the GaLore PyTorch optimizer (`galore-torch`) or the `galore` spectroscopy package.
 
-The SDK talks to Galore's **hosted practice API**: no key, no account, nothing saved. It uses the same rule and order fields as the live connector, so code you write here moves to real trades unchanged.
+The SDK talks to Galore's **hosted practice API**: no key, no account, nothing saved. `rules` and `order` follow the live connector's `set_rules` and `send_trade` schemas, so the same objects work there; the extra `agent` argument names the AI (live, its sign-in does).
 
 ```bash
 npm install galore-sdk
 ```
 
 ```js
-import { Galore, makeRules } from 'galore-sdk';
+import { Galore, makeOrder, makeRules } from 'galore-sdk';
 
 const galore = new Galore();          // hosted practice API, no key
 
@@ -23,15 +23,9 @@ const rules = makeRules({
   maxQuantity: 10,
 });
 
-const result = await galore.check(rules, {
-  eventId: 'trade-0001',             // one stable id per trade; reuse it only to retry it
-  agent: 'my-trading-agent',
-  instrument: 'AAPL',
-  side: 'buy',
-  quantity: 2,
-  limitPrice: 190,
-  timeInForce: 'day',
-});
+// makeOrder gives a fresh eventId; reuse an order's eventId only to retry that same trade.
+const order = makeOrder({ instrument: 'AAPL', side: 'buy', quantity: 2, limitPrice: 190 });
+const result = await galore.check('my-trading-agent', rules, order);
 
 console.log(result.decision);         // allowed | stopped | held | needs_person
 for (const check of result.checks) console.log(check.rule, check.passed, check.detail);
@@ -46,10 +40,10 @@ Errors throw `GaloreError` with `.status`, `.code` and `.field` (the bad input).
 - `decision`: `allowed` (every rule passed), `stopped` (a rule failed; the trade never reaches the brokerage), `held` (this `eventId` was already sent; read its status, never resend), `needs_person` (above `confirmAboveUsd`; the person confirms in their own browser).
 - `summary`: one plain line. `checks`: every rule with `passed` and `detail`. `practice`: always `true` here.
 
-Rule fields: `agents`, `instruments`, `sides`, `timeInForce`, `maxQuantity`, `maxOrderUsd`, `maxDailySubmittedUsd`, `maxOrdersPerDay`, `expiresAt` (ms); optional `confirmAboveUsd`, `maxPositionUsd`. Optional `context`: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`.
+Rule fields (live `set_rules` shape): `connectionId`, `agents`, `instruments`, `sides`, `timeInForce`, `maxQuantity`, `maxOrderUsd`, `maxDailySubmittedUsd`, `maxOrdersPerDay`, `maxSnapshotAgeMs`, `expiresAt` (ms), `disclosure`; optional `confirmAboveUsd`, `maxPositionUsd`. Live-only fields that need brokerage data are accepted and listed in `notChecked`. Optional `context`: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`.
 
 ## Real trades
 
-Add `https://connect.trygalore.com/mcp` to your AI as an MCP connector and sign in with a Galore account ($19 a month, Night Stop included). The person approves the rules in their own browser; the same fields work there (`set_rules`, then `send_trade`).
+Add `https://connect.trygalore.com/mcp` to your AI as an MCP connector and sign in with a Galore account ($19 a month, Night Stop included). The person approves the rules in their own browser; the same rules and order objects work there (`brokerage` for the real `connectionId`, `set_rules`, `ask_to_approve`, then `send_trade`).
 
 Docs: https://trygalore.com/developers/sandbox · Source: https://github.com/mehek-builds/galore-sdk · License: MIT

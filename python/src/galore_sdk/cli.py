@@ -5,10 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
-import uuid
+import math
 
-from .client import Galore, GaloreError
+from .client import Galore, GaloreError, make_order
 
 
 def main(argv=None) -> int:
@@ -25,6 +24,9 @@ def main(argv=None) -> int:
     check.add_argument("--json", action="store_true", help="print the full JSON answer")
     args = parser.parse_args(argv)
     galore = Galore()
+    if args.command == "check" and not (math.isfinite(args.qty) and math.isfinite(args.price) and args.qty > 0 and args.price > 0):
+        print("galore: --qty and --price must be numbers above 0", file=sys.stderr)
+        return 2
     try:
         if args.command == "example":
             print(json.dumps(galore.example_rules(), indent=2))
@@ -34,13 +36,14 @@ def main(argv=None) -> int:
                 rules = json.load(handle)
         else:
             rules = galore.example_rules()["rules"]
-            rules["agents"] = sorted(set(rules["agents"]) | {args.agent})
-        order = {
-            "eventId": f"cli-{uuid.uuid4().hex[:12]}", "agent": args.agent, "instrument": args.symbol.upper(), "side": args.side,
-            "quantity": args.qty, "limitPrice": args.price, "orderType": "limit", "timeInForce": "day",
-            "validUntil": int(time.time() * 1000) + 60_000,
-        }
-        result = galore.check(rules, order)
+            if args.agent not in rules["agents"]:
+                rules["agents"].append(args.agent)
+        order = make_order(instrument=args.symbol, side=args.side, quantity=args.qty, limit_price=args.price,
+                           connection_id=rules.get("connectionId", "practice-account"))
+        result = galore.check(args.agent, rules, order)
+    except (OSError, ValueError) as error:
+        print(f"galore: could not read --rules: {error}", file=sys.stderr)
+        return 2
     except GaloreError as error:
         print(f"galore: {error}" + (f" ({error.field})" if error.field else ""), file=sys.stderr)
         return 2

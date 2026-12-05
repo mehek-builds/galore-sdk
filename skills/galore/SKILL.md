@@ -21,13 +21,12 @@ Name check: "Galore" here is trygalore.com. It is not `galore-torch` (the GaLore
 ## Practice API in one call
 
 ```bash
-curl -s https://trygalore.com/api/sandbox/example-rules        # valid rules + order to start from
-curl -s https://trygalore.com/api/sandbox/check \
-  -H 'Content-Type: application/json' \
-  -d '{"rules":{"agents":["my-trading-agent"],"instruments":["AAPL"],"sides":["buy"],"timeInForce":["day"],"maxQuantity":10,"maxOrderUsd":2000,"maxDailySubmittedUsd":5000,"maxOrdersPerDay":10,"expiresAt":4102444800000},"order":{"eventId":"trade-0001","agent":"my-trading-agent","instrument":"AAPL","side":"buy","quantity":2,"limitPrice":190,"timeInForce":"day"}}'
+# 1. a valid body: agent, rules and an order good for one minute.  2. check it.
+curl -s https://trygalore.com/api/sandbox/example-rules \
+  | curl -s https://trygalore.com/api/sandbox/check -H 'Content-Type: application/json' -d @-
 ```
 
-The answer has `decision` (`allowed`, `stopped`, `held` or `needs_person`), a one-line `summary`, and `checks`: every rule with `passed` and a plain `detail`. Every response carries `practice: true`. OpenAPI: `https://trygalore.com/api/sandbox/openapi.json`.
+The answer has `decision` (`allowed`, `stopped`, `held` or `needs_person`), a one-line `summary`, and `checks`: every rule with `passed` and a plain `detail`. Every response carries `practice: true`. Edit the JSON to see trades stopped. Rule fields that need brokerage data (daily loss, spreads) are accepted and listed in `notChecked`. OpenAPI: `https://trygalore.com/api/sandbox/openapi.json`.
 
 ## Python
 
@@ -35,8 +34,8 @@ The answer has `decision` (`allowed`, `stopped`, `held` or `needs_person`), a on
 from galore_sdk import Galore
 
 galore = Galore()                       # practice API, no key
-start = galore.example_rules()          # {"rules": {...}, "order": {...}}
-result = galore.check(start["rules"], start["order"])
+start = galore.example_rules()          # {"agent": ..., "rules": {...}, "order": {...}}
+result = galore.check(start["agent"], start["rules"], start["order"])
 print(result["decision"], result["summary"])
 for check in result["checks"]:
     print(check["rule"], check["passed"], check["detail"])
@@ -48,29 +47,25 @@ for check in result["checks"]:
 import { Galore } from 'galore-sdk';
 
 const galore = new Galore();            // practice API, no key
-const { rules, order } = await galore.exampleRules();
-const result = await galore.check(rules, order);
+const { agent, rules, order } = await galore.exampleRules();
+const result = await galore.check(agent, rules, order);
 console.log(result.decision, result.summary);
 ```
 
 CLI: `npx galore-sdk check --symbol AAPL --side buy --qty 2 --price 190`.
 
-## Rule fields
+## Fields
 
-Same names as the live connector's `set_rules`, so code moves to the live service unchanged.
+`rules` and `order` follow the live connector's `set_rules` and `send_trade` schemas, so the same objects work there. The request's top-level `agent` names the AI; live, it comes from the AI's sign-in.
 
-- `agents`: ids of the AIs allowed to trade. `instruments`: allowed symbols. `sides`: `buy`, `sell`. `timeInForce`: for example `day`.
-- `maxQuantity`, `maxOrderUsd`: most per trade. `maxDailySubmittedUsd`, `maxOrdersPerDay`: most per day.
-- `expiresAt`: Unix epoch milliseconds. Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`, `connectionId`.
-
-Order fields: `eventId` (one stable id per trade; reuse it only to retry that same trade), `agent`, `instrument`, `side`, `quantity`, `limitPrice`, `orderType` (`limit` only), `timeInForce`, optional `validUntil` (ms, at most five minutes ahead).
-
-Optional `context` says what already happened today: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`.
+- Rules: `connectionId` (live: from the `brokerage` tool), `agents` (up to 20), `instruments`, `sides`, `timeInForce`, `maxQuantity` and `maxOrderUsd` (per trade), `maxDailySubmittedUsd` and `maxOrdersPerDay` (per day), `maxSnapshotAgeMs`, `expiresAt` (Unix ms), `disclosure` (the fixed text from the example). Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`.
+- Order: `eventId` (one stable id per trade; reuse it only to retry that same trade), `connectionId`, `instrument`, `side`, `quantity`, `limitPrice`, `orderType` (`limit`), `timeInForce`, `validUntil` (ms, at most five minutes ahead).
+- Optional `context`: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`, and `now` to fix the clock in tests.
 
 ## Live connector steps
 
 1. `brokerage`: see the connected brokerage.
-2. `status`: saved rules. If none fit, `set_rules`, then `ask_to_approve` and give the person the link.
+2. `status`: saved rules. If none fit, `set_rules` (the same rules object as above, with the real `connectionId`), then `ask_to_approve` and give the person the link.
 3. `check_trade` and show its link, or `send_trade` under approved rules; then `trade_status`.
 4. Night Stop (overnight stop-loss): `set_night_stop`, then `turn_on_night_stop`. `stop_new_buys` stops all new buys.
 
