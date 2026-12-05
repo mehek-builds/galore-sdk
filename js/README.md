@@ -31,7 +31,22 @@ console.log(result.decision);         // allowed | stopped | held | needs_person
 for (const check of result.checks) console.log(check.rule, check.passed, check.detail);
 ```
 
-Command line: `npx galore-sdk check --symbol AAPL --qty 2 --price 190`.
+## Command line
+
+The package installs a `galore` command (also `galore-sdk`).
+
+```bash
+npx galore-sdk check --symbol AAPL --qty 2 --price 190   # practice API, no key
+
+npx galore-sdk login       # your live account: approve a new API key in your browser (self-serve, no sales call)
+npx galore-sdk whoami      # which Galore account the key belongs to
+npx galore-sdk tools       # tools the key can call
+npx galore-sdk call galore_connection '{"connection_source":"galore_attached"}'
+npx galore-sdk openapi     # the live API's OpenAPI description
+npx galore-sdk logout      # forget the saved key; revoke keys at connect.trygalore.com/connect
+```
+
+`login` saves the key to `$XDG_CONFIG_HOME/galore/credentials.json` (default `~/.config/galore`) with file mode 600 and never prints it; `GALORE_API_KEY` overrides it. Live exit codes: `0` done, `1` error, `2` the tool refused (HTTP 422, reason on stderr), `3` rate limited (the message says how long to wait). Practice `check` exits `0` allowed, `1` not allowed, `2` bad input.
 
 Errors throw `GaloreError` with `.status`, `.code` and `.field` (the bad input). Node.js 18+, browsers and edge runtimes. No dependencies; TypeScript types included.
 
