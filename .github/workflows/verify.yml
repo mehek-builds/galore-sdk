@@ -16,8 +16,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - run: chmod +x proofs/tla/tlc.sh proofs/check-trade-gate.sh proofs/check-bot-session.sh proofs/check-device-login.sh proofs/check-api-key.sh
+      - run: chmod +x proofs/tla/tlc.sh proofs/check-trade-gate.sh proofs/check-bot-session.sh proofs/check-device-login.sh proofs/check-api-key.sh proofs/check-end-to-end.sh
       - run: proofs/check-api-key.sh
       - run: proofs/check-device-login.sh
       - run: proofs/check-bot-session.sh
       - run: proofs/check-trade-gate.sh
+      - run: proofs/check-end-to-end.sh
