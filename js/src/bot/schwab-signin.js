@@ -39,6 +39,6 @@ export async function schwabSignIn({ values, ask, out, browser, fetchImpl = fetc
     } else found.SCHWAB_ACCOUNT_NUMBER = await ask('Your Schwab account number: ');
     out(`Using the account ending ${found.SCHWAB_ACCOUNT_NUMBER.slice(-4)}.`);
   }
-  out('Signed in. Schwab ends this sign-in after 7 days; run `bot setup` again then.');
+  out('Signed in. Schwab signs you out every 7 days. Then run the same command with setup instead of check.');
   return found;
 }
