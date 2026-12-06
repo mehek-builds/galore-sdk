@@ -23,18 +23,32 @@ const DURING = { revoked: 'The key was revoked while the brokerage call was in f
 const sendUnknown = (id, why) => {
   // Galore shows at most 300 characters of a bot error, so the id comes first and the cause is cut to fit.
   const head = `Order ${id} may already have been accepted.`, tail = ' Look it up at the brokerage by this client order id before trading again.';
-  return `${head} ${why.slice(0, Math.max(0, 300 - head.length - tail.length - 1))}${tail}`;
+  return `${head} ${why.slice(0, Math.max(0, 300 - head.length - tail.length - 1))}${tail}`.slice(0, 300);
+};
+/** Galore's broker progress message holds at most this many characters. */
+const MESSAGE_MAX = 2000;
+/**
+ * Galore parses a submit result with a strict schema, so a during-send note goes into its message, never a new key.
+ * @param {unknown} answer @param {string} note
+ */
+const withNote = (answer, note) => {
+  if (!isRecord(answer)) return answer;
+  const before = typeof answer['message'] === 'string' ? answer['message'] : '';
+  if (answer['message'] !== undefined && typeof answer['message'] !== 'string') return answer;
+  const message = before ? `${note} ${before}`.slice(0, MESSAGE_MAX) : note.slice(0, MESSAGE_MAX);
+  return { ...answer, message };
 };
 /** Rules reads: per-read deadline, watcher interval, and the most a 429 can push the watcher back. */
 const RULES_READ_MS = 2500, WATCH_MS = 1000, WATCH_MAX_MS = 30000;
+/** Galore waits 7.5 s for a bot answer. A trade not handed to the brokerage within this long after it arrived is refused. */
+export const HANDOFF_MS = 5000;
+const TOO_LATE = 'This trade waited too long to reach the brokerage, so Galore may have stopped waiting. No order was sent.';
 
 /** Thrown by a bot's inspect step: the payload was refused before any brokerage call, so the request id may be retried. */
 export class InspectError extends Error {
   /** @param {string} message */
   constructor(message) { super(message); this.name = 'InspectError'; }
 }
-/** @param {unknown} e */
-const isInspectError = e => e instanceof InspectError || (e instanceof Error && e.name === 'InspectError');
 const NO_ID = 'This trade has no request id. No order was sent.';
 const IN_FLIGHT = 'This request is already in flight. No second order was sent.';
 
@@ -219,6 +233,17 @@ function completeSend(file, id, result) {
   renameSync(temp, file);
 }
 
+/** The client order id the brokerage will see: the first non-empty venue id field after stamping. @param {unknown[]} args */
+function venueId(args) {
+  const first = args[0];
+  if (!isRecord(first)) return undefined;
+  for (const key of VENUE_ID_FIELDS) {
+    const value = first[key];
+    if ((typeof value === 'string' && value) || (typeof value === 'number' && Number.isFinite(value))) return String(value);
+  }
+  return undefined;
+}
+
 /** Fill a venue id field only when that field is already present and empty. Never adds a key. @param {unknown[]} args @param {string} id */
 function stampClientId(args, id) {
   const first = args[0];
@@ -255,10 +280,10 @@ async function answer(bot, req) {
 
 /**
  * @param {string[]} argv
- * @param {{ env?: NodeJS.ProcessEnv, out?: (line: string) => void, err?: (line: string) => void, fetchImpl?: typeof fetch, wait?: (ms: number, signal?: AbortSignal) => Promise<unknown>, signal?: AbortSignal, base?: string, login?: typeof runLive, ask?: import('./bot/guides.js').Ask | 'auto' | null, browser?: (url: string) => void }} [options]
+ * @param {{ env?: NodeJS.ProcessEnv, out?: (line: string) => void, err?: (line: string) => void, fetchImpl?: typeof fetch, wait?: (ms: number, signal?: AbortSignal) => Promise<unknown>, signal?: AbortSignal, now?: () => number, base?: string, login?: typeof runLive, ask?: import('./bot/guides.js').Ask | 'auto' | null, browser?: (url: string) => void }} [options]
  * @returns {Promise<number>}
  */
-export async function runBot(argv, { env = process.env, out = s => { process.stdout.write(s + '\n'); }, err = s => { process.stderr.write(s + '\n'); }, fetchImpl = fetch, wait = sleep, signal, base, login = runLive, ask = 'auto', browser = openBrowser } = {}) {
+export async function runBot(argv, { env = process.env, out = s => { process.stdout.write(s + '\n'); }, err = s => { process.stderr.write(s + '\n'); }, fetchImpl = fetch, wait = sleep, signal, now = Date.now, base, login = runLive, ask = 'auto', browser = openBrowser } = {}) {
   base = base || 'https://connect.trygalore.com';
   const remote = Boolean(env['SSH_CONNECTION'] || env['SSH_TTY'] || env['CI']);
   if (ask === 'auto') ask = !remote ? pageAsk({ browser, out }) : process.stdin.isTTY ? terminalAsk() : null;
@@ -303,11 +328,12 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
 
   /**
    * One rules read with a deadline. Never throws: anything but a matching hash means not confirmed.
-   * @type {(at: unknown, signal?: AbortSignal) => Promise<{ kind: 'hash', hash: string } | { kind: 'revoked' } | { kind: 'unconfirmed' } | { kind: 'busy', retryMs: number }>}
+   * @type {(at: unknown, signal?: AbortSignal, timeoutMs?: number) => Promise<{ kind: 'hash', hash: string } | { kind: 'revoked' } | { kind: 'unconfirmed' } | { kind: 'busy', retryMs: number }>}
    */
-  const readRules = async (/** @type {unknown} */ at, /** @type {AbortSignal | undefined} */ signal) => {
+  const readRules = async (/** @type {unknown} */ at, /** @type {AbortSignal | undefined} */ signal, timeoutMs = RULES_READ_MS) => {
     let r;
-    try { r = await request(base, '/v1/bot/rules', { method: 'POST', body: { session: at }, key, fetchImpl, timeoutMs: RULES_READ_MS, ...(signal ? { signal } : {}) }); }
+    if (timeoutMs <= 0) return { kind: 'unconfirmed' };
+    try { r = await request(base, '/v1/bot/rules', { method: 'POST', body: { session: at }, key, fetchImpl, timeoutMs: Math.min(timeoutMs, RULES_READ_MS), ...(signal ? { signal } : {}) }); }
     catch { return { kind: 'unconfirmed' }; }
     if (r.status === 401) { noteRevoke(); return { kind: 'revoked' }; }
     if (r.status === 429) return { kind: 'busy', retryMs: retryAfterMs(r.headers) };
@@ -324,14 +350,16 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
    * After it starts, the answer is reported as given, and a failure is reported as unknown.
    * @param {import('./brands.js').BotAsk} req
    * @param {unknown} at
+   * @param {number} arrived when the request reached this computer, from now()
    */
-  async function submitIfAllowed(req, at) {
+  async function submitIfAllowed(req, at, arrived) {
+    const left = () => arrived + HANDOFF_MS - now();
     const id = typeof req.id === 'string' && req.id.length > 0 && req.id.length <= 200 ? req.id : '';
     if (!id) return { ok: false, error: NO_ID };
     const decision = decisionOf(req.decision);
     if (!isAllowed(decision)) return { ok: false, error: NOT_ALLOWED };
     if (revoked || calls.signal.aborted) return { ok: false, error: REVOKED_BEFORE };
-    const first = refusal(await readRules(at), req.rulesHash);
+    const first = left() <= 0 ? TOO_LATE : refusal(await readRules(at, undefined, left()), req.rulesHash);
     if (first) return { ok: false, error: first };
     const claim = claimSend(env, id);
     if (!claim.fresh) return claim.result;
@@ -370,16 +398,17 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
         return { ok: false, error: REVOKED_BEFORE };
       }
       const args = stampClientId(Array.isArray(req.args) ? req.args : [], id);
+      const sentId = venueId(args) ?? id;
       const inspect = bot['inspect'];
       try { if (typeof inspect === 'function') await inspect(args[0]); }
       catch (error) {
         releaseClaim(claim.file);
         return { ok: false, error: short(error) };
       }
-      const again = refusal(await readRules(at), req.rulesHash);
-      if (again) {
+      const again = left() <= 0 ? TOO_LATE : refusal(await readRules(at, undefined, left()), req.rulesHash);
+      if (again || left() <= 0) {
         releaseClaim(claim.file);
-        return { ok: false, error: again };
+        return { ok: false, error: again ?? TOO_LATE };
       }
       calls.signal.addEventListener('abort', onRevoke, { once: true });
       void watch().catch(() => {});
@@ -387,18 +416,19 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
       try {
         value = await orderIfAllowed(decision, () => { handed = true; return fn(...args, { signal: sendCtl.signal, clientOrderId: id }); });
       } catch (error) {
-        if (!handed || isInspectError(error)) {
+        // An InspectError before hand-off frees the id. After hand-off the brokerage call may have gone out, so it is unknown.
+        if (!handed) {
           releaseClaim(claim.file);
           return { ok: false, error: short(error) };
         }
         const why = stopReason ? DURING[stopReason] : revoked ? DURING.revoked : `The brokerage call failed (${short(error)}).`;
-        const unknown = { ok: false, error: sendUnknown(id, why) };
+        const unknown = { ok: false, error: sendUnknown(sentId, why) };
         completeSend(claim.file, id, unknown);
         return unknown;
       }
       const reason = stopReason || (revoked ? 'revoked' : '');
       const answer = sanitize(value);
-      const flagged = !reason ? answer : isRecord(answer) ? { ...answer, duringSend: DURING[reason] } : { value: answer, duringSend: DURING[reason] };
+      const flagged = reason ? withNote(answer, DURING[reason]) : answer;
       const done = { ok: true, result: flagged };
       completeSend(claim.file, id, done);
       return done;
@@ -439,10 +469,11 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
       if (!sameContract(r.value)) throw new CliError(`Galore answered with a different contract than this SDK (wanted ${CONTRACT_VERSION}). No orders were sent.`);
       backoff = 1000;
       const next = /** @type {{ requests?: import('./brands.js').BotAsk[] }} */ (r.value);
+      const arrived = now();
       for (const req of next.requests ?? []) {
         if (revoked) break;
         const at = session;
-        const job = (req.method === 'submit' ? submitIfAllowed(req, at) : answer(bot, req)).then(result => post('/v1/bot/reply', { session: at, id: req.id, ...result })).catch(() => {}).finally(() => working.delete(job));
+        const job = (req.method === 'submit' ? submitIfAllowed(req, at, arrived) : answer(bot, req)).then(result => post('/v1/bot/reply', { session: at, id: req.id, ...result })).catch(() => {}).finally(() => working.delete(job));
         working.add(job);
       }
     } catch (e) {
