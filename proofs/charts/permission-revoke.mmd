@@ -1,0 +1,54 @@
+---
+title: "A key revoked while the bot is linked"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks the rule
+    lg1: On the path
+    lg2: Breaks AtMostOneSubmit
+    lg3: Path to the AtMostOneSubmit bug
+  }
+  class lg0 orange
+  class lg1 teal
+  class lg2 breaks
+  class lg3 bugPath
+  s0: Key cannot trade
+  s1: Ready to link
+  s2: Stopped
+  s3: Linked
+  s4: Waiting on the other computer
+  s5: Key revoked
+  s6: Order sent
+  s7: A second order sent
+  s8: Revoked after an order
+  s9: Revoked after a second order
+  [*] --> s0
+  [*] --> s1
+  s0 --> s2: the key cannot trade
+  s1 --> s3: the bot links
+  s1 --> s4: another computer already has it
+  s1 --> s5: Galore refuses the key
+  s3 --> s5: the key is revoked
+  s3 --> s6: an order is sent
+  s4 --> s3: the bot links
+  s4 --> s5: Galore refuses the key
+  s6 --> s7: an order is sent
+  s6 --> s8: the key is revoked
+  s7 --> s9: the key is revoked
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 teal
+  class s1 teal
+  class s1 bugPath
+  class s2 teal
+  class s3 teal
+  class s3 bugPath
+  class s4 teal
+  class s5 teal
+  class s6 teal
+  class s6 bugPath
+  class s7 orange
+  class s7 breaks
+  class s7 bugPath
+  class s8 teal
+  class s9 orange
+  class s9 breaks

@@ -1,0 +1,38 @@
+---
+title: "An AI trade"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks the rule
+    lg1: On the path
+    lg2: Breaks SentOnlyIfAllowed
+    lg3: Path to the SentOnlyIfAllowed bug
+  }
+  class lg0 orange
+  class lg1 teal
+  class lg2 breaks
+  class lg3 bugPath
+  s0: Proposed
+  s1: Allowed
+  s2: Blocked
+  s3: Order sent without an allow
+  s4: Order sent
+  [*] --> s0
+  s0 --> s1: the check allows it
+  s0 --> s2: the check blocks it
+  s0 --> s3: the broker link sends the order
+  s1 --> s2: the check blocks it
+  s1 --> s4: the broker link sends the order
+  s2 --> s1: the check allows it
+  s2 --> s3: the broker link sends the order
+  s3 --> s4: the check allows it
+  s4 --> s3: the check blocks it
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 teal
+  class s0 bugPath
+  class s1 teal
+  class s2 teal
+  class s3 orange
+  class s3 breaks
+  class s3 bugPath
+  class s4 teal
