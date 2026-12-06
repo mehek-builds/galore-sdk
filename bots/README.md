@@ -4,17 +4,15 @@ Your bot keeps its broker keys. Galore checks every trade against the limits you
 
 ## Three steps
 
-1. **Copy the sample for your broker** from this folder next to your bot (for example `schwab.mjs`, plus `_shared.mjs` and `_token.mjs`). Put your broker settings in your bot's environment (see the table).
-2. **Check your key.** Nothing is sent.
+1. **Check your key.** The first run saves Galore's file for your broker in this folder and lists the settings it needs. Nothing is sent.
    ```sh
    npx -y github:mehek-builds/galore-sdk bot check ./schwab.mjs
    ```
-3. **Link it.** Approve this computer in your browser the first time, then keep the window open.
+2. **Link it.** Approve this computer in your browser the first time, then keep the window open.
    ```sh
    npx -y github:mehek-builds/galore-sdk bot ./schwab.mjs
    ```
-
-Then ask your AI to set rules for your broker in Galore and approve them. Ctrl+C unlinks the bot.
+3. **Approve your rules.** Ask your AI to set rules for your broker in Galore and approve them. Ctrl+C unlinks the bot.
 
 Live trades need a Galore membership. Make a separate broker key for Galore with trading rights and no withdrawal rights.
 Polymarket and Hyperliquid samples also need `npm install viem`. MetaTrader 5 needs `mt5_bridge.py` running beside your terminal (`pip install -r requirements.txt`).

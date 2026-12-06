@@ -1,9 +1,9 @@
 // galore bot: links a trading bot to the member's Galore account. The broker keys stay in this process.
 // Galore's servers ask this connector to read the account, build an order, check it, send it once, or look it up;
 // every rule check runs on Galore's side, against the limits the member approved.
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, existsSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
+import { resolve, basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { probeBrokerSetup } from './bot/broker-probes.js';
 import { CliError, apiKey, request, run as runLive } from './live.js';
@@ -21,12 +21,44 @@ const WORDS = { trading: 'can trade', signed_in: 'signed in (the broker does not
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const short = e => (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 300);
 
-export async function loadBot(path) {
+export const SAMPLES_URL = 'https://github.com/mehek-builds/galore-sdk/tree/main/bots';
+const RAW = 'https://raw.githubusercontent.com/mehek-builds/galore-sdk/main/bots/';
+export const SAMPLE_FILES = ['binance', 'bitget', 'bybit', 'coinbase', 'hyperliquid', 'ibkr', 'kraken', 'mt5', 'oanda', 'okx', 'polymarket', 'robinhood-crypto', 'schwab', 'tastytrade', 'tradovate', 'webull'].map(n => `${n}.mjs`);
+
+/** First run: the named broker file isn't here yet, so save Galore's sample (and its two helpers) next to it. */
+async function fetchSample(path, { fetchImpl = fetch, out = () => {} } = {}) {
+  const name = basename(path), folder = dirname(resolve(path));
+  if (!SAMPLE_FILES.includes(name)) throw new CliError(`There is no ${name} in this folder. Ask your AI to write it from Galore's samples: ${SAMPLES_URL}`);
+  for (const f of [name, '_shared.mjs', '_token.mjs']) {
+    const target = join(folder, f);
+    if (existsSync(target)) continue;
+    const res = await fetchImpl(RAW + f, { redirect: 'error' });
+    if (!res.ok) throw new CliError(`Couldn't download Galore's ${f} (HTTP ${res.status}). Get it from ${SAMPLES_URL}`);
+    writeFileSync(target, await res.text(), { flag: 'wx' });
+  }
+  out(`Saved Galore's ${name} in ${folder}`);
+}
+
+/** Every setting a module reads with env('NAME') and no default, so a first-timer sees the whole list at once. */
+export function settingsNeeded(text, environment = process.env) {
+  const names = [...new Set([...text.matchAll(/\benv\(\s*'([A-Z][A-Z0-9_]*)'\s*\)/g)].map(m => m[1]))];
+  return { names, missing: names.filter(n => !environment[n]) };
+}
+
+export async function loadBot(path, opts = {}) {
+  if (!existsSync(resolve(path))) await fetchSample(path, opts);
   const file = realpathSync(resolve(path));
   const hash = createHash('sha256').update(readFileSync(file)).digest('hex');
   const source = await import(pathToFileURL(file).href);
   if (typeof source.createConnection !== 'function') throw new CliError('The module must export createConnection().');
-  const bot = await source.createConnection(Object.freeze({ probeBrokerSetup }));
+  let bot;
+  try { bot = await source.createConnection(Object.freeze({ probeBrokerSetup })); }
+  catch (e) {
+    const { names, missing } = settingsNeeded(readFileSync(file, 'utf8'), opts.env ?? process.env);
+    if (/^Set [A-Z0-9_]+ in your bot's environment/.test(short(e)) && missing.length)
+      throw new CliError(`${basename(file)} needs your broker settings. Missing: ${missing.join(', ')}.\nSet each one first, for example:\n  export ${missing[0]}=your-value\nWhat each one is: ${SAMPLES_URL}\nThen run this again.${names.length > missing.length ? ` (Already set: ${names.filter(n => !missing.includes(n)).join(', ')}.)` : ''}`);
+    throw e;
+  }
   const missing = REQUIRED.filter(m => typeof bot?.[m] !== 'function');
   if (missing.length) throw new CliError(`The module is missing ${missing.join(', ')}().`);
   return { bot, hash };
@@ -59,7 +91,7 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
   const checkOnly = first === 'check';
   const path = checkOnly ? second : first;
   if (!path) throw new CliError('Name your bot module, for example: galore bot ./schwab.mjs');
-  const { bot, hash } = await loadBot(path);
+  const { bot, hash } = await loadBot(path, { fetchImpl, out, env });
   const access = await checkKey(bot, out);
   if (checkOnly) return access === 'trading' ? 0 : access === 'read_only' || access === 'not_accepted' ? 1 : 2;
   if (access === 'read_only' || access === 'not_accepted') return 1;
