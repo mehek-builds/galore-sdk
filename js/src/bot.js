@@ -9,6 +9,7 @@ import { probeBrokerSetup } from './bot/broker-probes.js';
 import { CliError, apiKey, request, run as runLive, openBrowser } from './live.js';
 import { applySettings, guidedSetup, guideText, terminalAsk, savedSettings } from './bot/setup.js';
 import { GUIDES } from './bot/guides.js';
+import { pageAsk } from './bot/page.js';
 
 export const BOT_HELP = `Link your trading bot to Galore. Your broker keys stay on this computer.
   galore bot check <file>   Set up and check your broker key. Nothing is sent.
@@ -91,8 +92,10 @@ async function answer(bot, req) {
   } catch (e) { return { ok: false, error: short(e) }; }
 }
 
-export async function runBot(argv, { env = process.env, out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), fetchImpl = fetch, wait = sleep, signal, base, login = runLive, ask = process.stdin.isTTY ? terminalAsk() : undefined, browser = openBrowser } = {}) {
+export async function runBot(argv, { env = process.env, out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), fetchImpl = fetch, wait = sleep, signal, base, login = runLive, ask = 'auto', browser = openBrowser } = {}) {
   base = base || 'https://connect.trygalore.com';
+  // In a terminal, questions are asked there. Run by an AI app (no terminal), they go to a private page on this computer.
+  if (ask === 'auto') ask = process.stdin.isTTY ? terminalAsk() : pageAsk({ browser, out });
   const [first, second] = argv;
   if (!first || first === 'help' || first === '--help') { out(BOT_HELP); return 0; }
   const checkOnly = first === 'check' || first === 'setup', redo = first === 'setup';
@@ -110,7 +113,9 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
   const todo = signInOnly ? names.filter(n => guide.settings[n]?.auto) : redo ? names : missing;
   if (todo.length) {
     if (!ask || !guide) throw new CliError(notReady(resolve(path), todo));
-    await guidedSetup({ broker, missing: todo, ask, out, browser, fetchImpl, env });
+    const show = ask.show ? s => { out(s); ask.show(s); } : out;
+    try { await guidedSetup({ broker, missing: todo, ask, out: show, browser, fetchImpl, env }); }
+    finally { await ask.close?.(); }
   }
   const { bot, hash } = await loadBot(path, { fetchImpl, out, env });
   const access = await checkKey(bot, out);
