@@ -44,6 +44,6 @@ Hidden from that chart: the `Done` stutter on stopped and revoked, and steps tha
 
 - `js/src/bot.js`: `checkKey`, `runBot` connect and next branches, `answer`
 - Model: `proofs/tla/BotSession.tla`
-- Synced at commit `PENDING`
+- Synced at commit `d8855e4`
 
 Not covered: broker `submit` idempotency, the login that `runBot` starts when no key is saved, and in-flight replies already posted when the 401 arrives.

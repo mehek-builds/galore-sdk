@@ -32,6 +32,6 @@ Add a host to the list when a new origin form appears in `origin`. Do not delete
 ## Coverage
 
 - `js/src/live.js`: `apiKey`, `origin`
-- Synced at commit `PENDING`
+- Synced at commit `d8855e4`
 
 Not covered: every string `origin()` can parse. The property tests in `js/test/properties.test.js` sample more domains with fast-check 4.5.3.
