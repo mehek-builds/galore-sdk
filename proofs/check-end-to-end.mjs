@@ -107,12 +107,11 @@ export async function createConnection() {
 {
   const dir = mkdtempSync(join(tmpdir(), 'e2e-'));
   const file = writeBot(dir, { submit: `async (_payload, gate) => {
-    if (gate?.signal?.aborted) throw new DOMException('aborted', 'AbortError');
     await new Promise((resolve, reject) => {
-      const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
+      const timer = setTimeout(resolve, 30);
+      const onAbort = () => { clearTimeout(timer); reject(new DOMException('aborted', 'AbortError')); };
       if (gate?.signal?.aborted) return onAbort();
       gate?.signal?.addEventListener('abort', onAbort, { once: true });
-      globalThis.release = resolve;
     });
     sent += 1;
   }` });

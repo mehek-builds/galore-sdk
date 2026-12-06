@@ -7,7 +7,8 @@
 \* Connect       POST /v1/bot/connect. A mismatched contract is refused (~skew).
 \* Deliver       /v1/bot/next asks for submit. The server is not in this repo.
 \* BeginSubmit   an allowed decision for this rules version, not yet claimed, key not revoked.
-\* FinishNew     the brokerage accepts the order. Once only: the client order id is the dedupe key.
+\* HandOff       the rules read immediately before the brokerage call. It requires Fresh.
+\* FinishCommitted  the brokerage accepts a handed-off call. A later rules change is the window.
 \* FinishDup     a second connector's call sees that id and does not create another order.
 \* Refuse        a requested send that is stale, revoked, already claimed, or on the wrong contract.
 \* AbortSubmit   the same, after the send was claimed and before the brokerage accepted it.
@@ -18,14 +19,14 @@
 EXTENDS Integers
 
 Agents == {"a", "b"}
-Phases == {"idle", "requested", "inflight"}
+Phases == {"idle", "requested", "inflight", "committed"}
 
 VARIABLES
   rules, rulesVer, decision, decisionVer, linked, phase, sent, acked, skew,
-  replyLost, seen, placed, badRules, badRevoke, badSkew
+  replyLost, seen, placed, badRules, badRevoke, badSkew, window
 
 vars == <<rules, rulesVer, decision, decisionVer, linked, phase, sent, acked, skew,
-  replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 Init ==
   /\ rules = "allow"
@@ -43,6 +44,7 @@ Init ==
   /\ badRules = FALSE
   /\ badRevoke = FALSE
   /\ badSkew = FALSE
+  /\ window = FALSE
 
 TotalSent == sent["a"] + sent["b"]
 Fresh == decision = "allowed" /\ decisionVer = rulesVer /\ rules = "allow"
@@ -50,24 +52,24 @@ Fresh == decision = "allowed" /\ decisionVer = rulesVer /\ rules = "allow"
 GaloreCheck ==
   /\ decision' = IF rules = "allow" THEN "allowed" ELSE "stopped"
   /\ decisionVer' = rulesVer
-  /\ UNCHANGED <<rules, rulesVer, linked, phase, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, linked, phase, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 ChangeRules ==
   /\ rulesVer < 2
   /\ rules' = IF rules = "allow" THEN "block" ELSE "allow"
   /\ rulesVer' = rulesVer + 1
-  /\ UNCHANGED <<decision, decisionVer, linked, phase, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<decision, decisionVer, linked, phase, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 ContractSkew ==
   /\ skew = FALSE
   /\ skew' = TRUE
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, phase, sent, acked, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, phase, sent, acked, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 Connect(ag) ==
   /\ ~linked[ag]
   /\ ~skew
   /\ linked' = [linked EXCEPT ![ag] = TRUE]
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, phase, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, phase, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 Deliver(ag) ==
   /\ linked[ag]
@@ -75,7 +77,7 @@ Deliver(ag) ==
   /\ ~acked
   /\ phase[ag] = "idle"
   /\ phase' = [phase EXCEPT ![ag] = "requested"]
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 BeginSubmit(ag) ==
   /\ phase[ag] = "requested"
@@ -85,52 +87,65 @@ BeginSubmit(ag) ==
   /\ Fresh
   /\ phase' = [phase EXCEPT ![ag] = "inflight"]
   /\ seen' = [seen EXCEPT ![ag] = TRUE]
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, placed, badRules, badRevoke, badSkew, window>>
 
 Refuse(ag) ==
   /\ phase[ag] = "requested"
   /\ \/ seen[ag] \/ acked \/ skew \/ ~Fresh
   /\ phase' = [phase EXCEPT ![ag] = "idle"]
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
-FinishNew(ag) ==
+\* The rules read immediately before the brokerage call. ~Fresh aborts instead.
+HandOff(ag) ==
   /\ phase[ag] = "inflight"
-  /\ ~placed
   /\ ~acked
   /\ ~skew
   /\ Fresh
+  /\ phase' = [phase EXCEPT ![ag] = "committed"]
+  /\ badRules' = (badRules \/ ~Fresh)
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRevoke, badSkew, window>>
+
+\* The brokerage accepts a call that already passed HandOff. The rules may have
+\* changed since. Abort cannot unsend it. That is window, not badRules.
+FinishCommitted(ag) ==
+  /\ phase[ag] = "committed"
+  /\ ~placed
   /\ phase' = [phase EXCEPT ![ag] = "idle"]
   /\ placed' = TRUE
   /\ sent' = [sent EXCEPT ![ag] = @ + 1]
-  /\ badRules' = (badRules \/ ~Fresh)
-  /\ badRevoke' = (badRevoke \/ acked)
-  /\ badSkew' = (badSkew \/ skew)
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, acked, skew, replyLost, seen>>
+  /\ window' = (window \/ ~Fresh)
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, acked, skew, replyLost, seen, badRules, badRevoke, badSkew>>
+
+FinishCommittedDup(ag) ==
+  /\ phase[ag] = "committed"
+  /\ placed
+  /\ phase' = [phase EXCEPT ![ag] = "idle"]
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 FinishDup(ag) ==
   /\ phase[ag] = "inflight"
   /\ placed
   /\ phase' = [phase EXCEPT ![ag] = "idle"]
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 AbortSubmit(ag) ==
   /\ phase[ag] = "inflight"
   /\ ~placed
   /\ \/ acked \/ skew \/ ~Fresh
   /\ phase' = [phase EXCEPT ![ag] = "idle"]
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, acked, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 DropReply ==
   /\ TotalSent >= 1
   /\ replyLost = FALSE
   /\ replyLost' = TRUE
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, phase, sent, acked, skew, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, phase, sent, acked, skew, seen, placed, badRules, badRevoke, badSkew, window>>
 
 AckRevoke ==
   /\ ~acked
   /\ acked' = TRUE
   /\ phase' = [ag \in Agents |-> IF phase[ag] = "requested" THEN "idle" ELSE phase[ag]]
-  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, skew, replyLost, seen, placed, badRules, badRevoke, badSkew>>
+  /\ UNCHANGED <<rules, rulesVer, decision, decisionVer, linked, sent, skew, replyLost, seen, placed, badRules, badRevoke, badSkew, window>>
 
 Next ==
   \/ GaloreCheck
@@ -139,7 +154,7 @@ Next ==
   \/ DropReply
   \/ AckRevoke
   \/ \E ag \in Agents : Connect(ag) \/ Deliver(ag) \/ BeginSubmit(ag) \/ Refuse(ag)
-       \/ FinishNew(ag) \/ FinishDup(ag) \/ AbortSubmit(ag)
+       \/ HandOff(ag) \/ FinishCommitted(ag) \/ FinishCommittedDup(ag) \/ FinishDup(ag) \/ AbortSubmit(ag)
 
 Bound == (~skew \/ ~replyLost) /\ rulesVer <= 2
 
@@ -161,8 +176,10 @@ TypeOK ==
   /\ badRules \in BOOLEAN
   /\ badRevoke \in BOOLEAN
   /\ badSkew \in BOOLEAN
+  /\ window \in BOOLEAN
 
-\* No order reaches the brokerage unless the rules in force at that moment allowed it.
+\* A call is not handed to the brokerage unless that moment's rules allowed it.
+\* window records a later rules change after that handoff. Abort cannot unsend it.
 RulesInForce == ~badRules
 
 \* A retried request never produces two brokerage orders.

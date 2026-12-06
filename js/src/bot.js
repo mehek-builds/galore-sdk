@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, existsSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { readFileSync, realpathSync, existsSync, writeFileSync, mkdirSync, renameSync, lstatSync, linkSync, unlinkSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { resolve, basename, dirname, join } from 'node:path';
@@ -12,7 +12,7 @@ import { canTrade, classifyAccess, decisionOf, isAllowed, isRecord, orderIfAllow
 
 /** The bot connector contract this SDK will act on. A different version is refused. */
 export const CONTRACT_VERSION = 1;
-const VENUE_ID_FIELDS = ['newClientOrderId', 'clientOid', 'clOrdId', 'client_order_id', 'orderLinkId', 'cl_ord_id', 'cOID'];
+const VENUE_ID_FIELDS = ['newClientOrderId', 'clientOid', 'clOrdId', 'client_order_id', 'orderLinkId', 'cl_ord_id', 'cOID', 'external-identifier', 'galoreClientOrderId'];
 const NOT_ALLOWED = 'Galore did not allow this trade. No order was sent.';
 const RULES_CHANGED = 'The rules changed since this trade was allowed. No order was sent.';
 const RULES_UNCONFIRMED = 'Galore did not confirm the rules still in force. No order was sent.';
@@ -129,8 +129,15 @@ function sendFile(env, id) {
   return join(sendsDir(env), createHash('sha256').update(id).digest('hex') + '.json');
 }
 
+/** @param {unknown} saved @param {string} id @returns {{ ok: boolean, result?: unknown, error?: string } | null} */
+function replaySend(saved, id) {
+  if (!isRecord(saved) || saved['id'] !== id || saved['state'] !== 'done') return null;
+  const result = saved['result'];
+  if (!isRecord(result) || typeof result['ok'] !== 'boolean') return null;
+  return /** @type {{ ok: boolean, result?: unknown, error?: string }} */ (result);
+}
+
 /**
- * Claim this request id before the brokerage call. A second claim returns the stored reply.
  * @param {NodeJS.ProcessEnv} env
  * @param {string} id
  * @returns {{ fresh: true, file: string } | { fresh: false, result: { ok: boolean, result?: unknown, error?: string } }}
@@ -139,20 +146,36 @@ function claimSend(env, id) {
   const dir = sendsDir(env);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = sendFile(env, id);
-  try {
-    writeFileSync(file, JSON.stringify({ id, state: 'claimed' }) + '\n', { flag: 'wx', mode: 0o600 });
-    return { fresh: true, file };
-  } catch (error) {
+  /** @type {import('node:fs').Stats | null} */
+  let st = null;
+  try { st = lstatSync(file); } catch (error) {
     const code = isRecord(error) ? error['code'] : undefined;
-    if (code !== 'EEXIST') throw error;
+    if (code !== 'ENOENT') throw error;
+  }
+  if (st?.isSymbolicLink()) return { fresh: false, result: { ok: false, error: 'The saved trade result is a symlink. No order was sent.' } };
+  if (st && !st.isFile()) return { fresh: false, result: { ok: false, error: 'The saved trade result is not a file. No order was sent.' } };
+  if (st?.isFile()) {
     /** @type {unknown} */
     let saved;
     try { saved = JSON.parse(readFileSync(file, 'utf8')); } catch { saved = {}; }
-    if (isRecord(saved) && isRecord(saved['result']) && typeof saved['result']['ok'] === 'boolean') {
-      return { fresh: false, result: /** @type {{ ok: boolean, result?: unknown, error?: string }} */ (saved['result']) };
-    }
-    return { fresh: false, result: { ok: false, error: IN_FLIGHT } };
+    return { fresh: false, result: replaySend(saved, id) ?? { ok: false, error: IN_FLIGHT } };
   }
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(temp, JSON.stringify({ id, state: 'claimed' }) + '\n', { flag: 'wx', mode: 0o600 });
+  try { linkSync(temp, file); }
+  catch (error) {
+    try { unlinkSync(temp); } catch { /* the temp file is already gone */ }
+    const code = isRecord(error) ? error['code'] : undefined;
+    if (code !== 'EEXIST') throw error;
+    return claimSend(env, id);
+  }
+  unlinkSync(temp);
+  return { fresh: true, file };
+}
+
+/** @param {string} file */
+function releaseClaim(file) {
+  try { unlinkSync(file); } catch { /* the claim is already gone */ }
 }
 
 /** @param {string} file @param {string} id @param {{ ok: boolean, result?: unknown, error?: string }} result */
@@ -162,19 +185,21 @@ function completeSend(file, id, result) {
   renameSync(temp, file);
 }
 
-/** Put the request id on a client-order-id field the payload already has, or on clientOrderId when the payload has no venue id. @param {unknown[]} args @param {string} id */
+/** Fill a venue id field only when that field is already present and empty. Never adds a key. @param {unknown[]} args @param {string} id */
 function stampClientId(args, id) {
   const first = args[0];
   if (!isRecord(first)) return args;
-  const copy = { ...first };
-  let venueField = false;
-  for (const field of VENUE_ID_FIELDS) {
-    if (!(field in copy)) continue;
-    venueField = true;
-    if (copy[field] === '' || copy[field] === undefined) copy[field] = id;
+  /** @type {Record<string, unknown>} */
+  const copy = {};
+  let changed = false;
+  for (const key of Object.keys(first)) {
+    const value = first[key];
+    if (VENUE_ID_FIELDS.includes(key) && (value === '' || value === undefined)) {
+      copy[key] = id;
+      changed = true;
+    } else copy[key] = value;
   }
-  if (!venueField && (typeof copy['clientOrderId'] !== 'string' || copy['clientOrderId'] === '')) copy['clientOrderId'] = id;
-  return [copy, ...args.slice(1)];
+  return changed ? [copy, ...args.slice(1)] : args;
 }
 
 /** @param {Record<string, unknown>} bot @param {import('./brands.js').BotAsk} req */
@@ -278,11 +303,37 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
       completeSend(claim.file, id, missing);
       return missing;
     }
+    const again = await rulesHash(at);
+    if (revoked || calls.signal.aborted) {
+      const refused = { ok: false, error: REVOKED_BEFORE };
+      releaseClaim(claim.file);
+      return refused;
+    }
+    if (again !== req.rulesHash) {
+      releaseClaim(claim.file);
+      return { ok: false, error: again === null ? RULES_UNCONFIRMED : RULES_CHANGED };
+    }
     const args = stampClientId(Array.isArray(req.args) ? req.args : [], id);
+    const sendCtl = new AbortController();
+    const stopSend = () => sendCtl.abort();
+    calls.signal.addEventListener('abort', stopSend, { once: true });
+    let stopWatch = false;
+    void (async () => {
+      while (!stopWatch && !sendCtl.signal.aborted) {
+        await wait(200);
+        if (stopWatch || sendCtl.signal.aborted) return;
+        try {
+          const live = await rulesHash(at);
+          if (live !== req.rulesHash) stopSend();
+        } catch (error) {
+          if (error instanceof CliError) stopSend();
+        }
+      }
+    })();
     try {
-      const value = await orderIfAllowed(decision, () => fn(...args, { signal: calls.signal, clientOrderId: id }));
-      const done = revoked || calls.signal.aborted
-        ? { ok: false, error: REVOKED_DURING }
+      const value = await orderIfAllowed(decision, () => fn(...args, { signal: sendCtl.signal, clientOrderId: id }));
+      const done = revoked || calls.signal.aborted || sendCtl.signal.aborted
+        ? { ok: false, error: revoked || calls.signal.aborted ? REVOKED_DURING : RULES_CHANGED }
         : value === undefined ? { ok: true, result: null } : { ok: true, result: JSON.parse(JSON.stringify(value, (key, item) => {
           if (typeof item === 'number' && !Number.isFinite(item)) throw new Error(`The answer had a non-finite number${key ? ` (${key})` : ''}.`);
           return item;
@@ -290,10 +341,18 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
       completeSend(claim.file, id, done);
       return done;
     } catch (error) {
-      const aborted = revoked || calls.signal.aborted || (error instanceof Error && error.name === 'AbortError');
-      const done = { ok: false, error: aborted ? REVOKED_DURING : short(error) };
+      const text = short(error);
+      if (/Unexpected .* fields/.test(text)) {
+        releaseClaim(claim.file);
+        return { ok: false, error: text };
+      }
+      const aborted = revoked || calls.signal.aborted || sendCtl.signal.aborted || (error instanceof Error && error.name === 'AbortError');
+      const done = { ok: false, error: aborted ? (revoked || calls.signal.aborted ? REVOKED_DURING : RULES_CHANGED) : text };
       completeSend(claim.file, id, done);
       return done;
+    } finally {
+      stopWatch = true;
+      calls.signal.removeEventListener('abort', stopSend);
     }
   }
 
