@@ -108,8 +108,8 @@ export async function createConnection() {
   const dir = mkdtempSync(join(tmpdir(), 'e2e-'));
   const file = writeBot(dir, { submit: `async (_payload, gate) => {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, 30);
-      const onAbort = () => { clearTimeout(timer); reject(new DOMException('aborted', 'AbortError')); };
+      globalThis.release = resolve;
+      const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
       if (gate?.signal?.aborted) return onAbort();
       gate?.signal?.addEventListener('abort', onAbort, { once: true });
     });
@@ -131,6 +131,7 @@ export async function createConnection() {
     },
   });
   await assert.rejects(pending, /revoked/);
+  globalThis.release?.();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal((await import(pathToFileURL(file).href)).sentCount(), 0);
   console.log('NoSendAfterAck: the 401 aborted the in-flight submit before it counted a send.');
