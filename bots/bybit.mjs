@@ -46,6 +46,9 @@
 // - https://bybit-exchange.github.io/docs/v5/demo (demo trading host and its supported endpoints)
 import { createHmac } from 'node:crypto';
 import { makeRequest, env, requireToolkit, environment, knownHost } from './_shared.mjs';
+import { placesOf, amountsClose as close, onStep as onStepFor, exactRatio, settleFill, dollarQuotesFrom, STABLECOINS } from './_decimal.mjs';
+export { exactRatio, settleFill, dollarQuotesFrom, STABLECOINS };
+export const onStep = (value, step, what) => onStepFor(value, step, what, 'Bybit');
 
 export const BYBIT_BASE = { live: 'https://api.bybit.com', paper: 'https://api-testnet.bybit.com' };
 const RECV = '5000';
@@ -79,21 +82,10 @@ const CLIENT_ID = /^galore-([0-9a-f]{32})$/;
 const BYBIT_ID = /^gl-([0-9a-f]{32})$/;
 const TIME_IN_FORCE = ['GTC', 'IOC'];
 const PAYLOAD_KEYS = ['category', 'isLeverage', 'orderFilter', 'orderLinkId', 'orderType', 'price', 'qty', 'side', 'symbol', 'timeInForce'];
-export const STABLECOINS = ['USDT', 'USDC'];
 const PEG_BAND = 0.005;
 /** Refusals Bybit documents that mean the order was not placed: bad request, key, balance, price or size rules. */
 const SURE_CODES = new Set([10001, 10002, 10003, 10004, 10005, 10007, 10009, 10010, 10024, 10027, 10029, 110007, 110012, 170105, 170115, 170116, 170117, 170121, 170124, 170130, 170131, 170132, 170133, 170134, 170136, 170137, 170140, 170151, 170157, 170192, 170193, 170194, 170217, 170241, 170371, 170372, 170381, 170382]);
 
-const placesOf = text => (DECIMAL.test(String(text)) ? (String(text).split('.')[1] ?? '').replace(/0+$/, '').length : NaN);
-/** A number as the exact decimal string Bybit takes, only if it is a whole number of steps. */
-export function onStep(value, step, what) {
-  const places = placesOf(step);
-  if (!Number.isFinite(places) || !(Number(step) > 0)) throw new Error(`Bybit didn't give a usable step for the ${what}. No order was sent.`);
-  const text = value.toFixed(places);
-  const scaled = t => { const [w, f = ''] = String(t).split('.'); return BigInt(w + f.padEnd(places, '0').slice(0, places)); };
-  if (Math.abs(Number(text) - value) > 1e-12 * Math.max(1, Math.abs(value)) || scaled(text) % scaled(step) !== 0n) throw new Error(`The ${what} ${value} isn't on Bybit's step of ${step} for this pair. No order was sent.`);
-  return text;
-}
 /** Bybit's result, or a thrown error naming what was refused. Bybit reports errors in retCode, mostly with HTTP 200. */
 function result(r, what) {
   const b = obj(r.body);
@@ -101,28 +93,6 @@ function result(r, what) {
   return obj(b.result);
 }
 const first = res => (Array.isArray(res.list) && res.list.length === 1 ? obj(res.list[0]) : null);
-const close = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
-/** a / b for two decimal strings, computed exactly and rounded half up to `places` decimals. NaN if either isn't a plain decimal. */
-export function exactRatio(a, b, places) {
-  const dec = t => { const s = String(t); if (!DECIMAL.test(s)) return null; const [w, f = ''] = s.split('.'); return [BigInt(w + f), f.length]; };
-  const x = dec(a), y = dec(b);
-  if (!x || !y || y[0] === 0n || !Number.isInteger(places) || places < 0) return NaN;
-  const n = x[0] * 10n ** BigInt(y[1] + places), d = y[0] * 10n ** BigInt(x[1]);
-  const q = ((n * 2n + d) / (2n * d)).toString().padStart(places + 1, '0');
-  return Number(places ? `${q.slice(0, q.length - places)}.${q.slice(q.length - places)}` : q);
-}
-/**
- * Galore compares fills exactly. A fill equal to the order's size (to one part in a billion) is reported as that size,
- * and an average a rounding hair past the limit (one part in a billion) is reported as the limit. A real breach is left
- * as it is, so Galore flags it.
- */
-export function settleFill(intent, done, average) {
-  const filledQuantity = close(done, intent.quantity) ? intent.quantity : done;
-  if (average === null || !Number.isFinite(average)) return { filledQuantity, averageFillPrice: null };
-  const over = intent.side === 'buy' ? average - intent.limitPrice : intent.limitPrice - average;
-  return { filledQuantity, averageFillPrice: over > 0 && over <= 1e-9 * intent.limitPrice ? intent.limitPrice : average };
-}
-
 /**
  * The trading half of the connection: Bybit's state, the exact order, Galore's own pre-send checks, one send and lookup.
  * `dollarQuotes` are the quote coins counted as US dollars: USD, plus any stablecoin the member chose.
@@ -271,13 +241,6 @@ export function bybitTrading({ request, pub, accountId, environment: mode = 'pap
       return { investedUsd };
     },
   };
-}
-
-/** The stablecoins the member chose to count as dollars. */
-export function dollarQuotesFrom(value, name) {
-  const list = (value ?? '').split(',').map(s => s.trim()).filter(Boolean);
-  for (const coin of list) if (!STABLECOINS.includes(coin)) throw new Error(`${name} takes ${STABLECOINS.join(' or ')}, not ${coin}.`);
-  return ['USD', ...new Set(list)];
 }
 
 export async function createConnection(galore) {

@@ -4,9 +4,12 @@
 import { readFile } from 'node:fs/promises';
 import { Galore, GaloreError, makeOrder } from './index.js';
 import { run as runLive, CliError, LIVE_COMMANDS, LIVE_HELP, origin } from './live.js';
-import { runBot, BOT_HELP } from './bot.js';
 
-const HELP = `Galore (trygalore.com): check every AI trade against a person's rules before it reaches the brokerage.
+// The bot kit pulls in the keys page, the guides and every broker probe. Commands that never link a bot
+// do not load it. The help text is the only reason they used to.
+let helpTextPromise;
+function helpText() {
+  helpTextPromise ??= import('./bot.js').then(({ BOT_HELP }) => `Galore (trygalore.com): check every AI trade against a person's rules before it reaches the brokerage.
 
 Practice API (no key, nothing saved):
   galore check --symbol AAPL --qty 2 --price 190 [--side buy|sell] [--agent ID] [--rules rules.json] [--json]
@@ -17,7 +20,9 @@ ${LIVE_HELP}
 
 ${BOT_HELP}
 
-galore and galore-sdk are the same command. Docs: https://trygalore.com/developers/sandbox`;
+galore and galore-sdk are the same command. Docs: https://trygalore.com/developers/sandbox`);
+  return helpTextPromise;
+}
 
 function parse(argv) {
   const [command, ...rest] = argv;
@@ -38,6 +43,7 @@ async function main() {
   // The command is the first word that is not an option or an option's value, so `galore --json tools` works too.
   const first = argv.find((a, i) => !a.startsWith('-') && !['--url', '--label'].includes(argv[i - 1]));
   if (argv[0] === 'bot') {
+    const { runBot } = await import('./bot.js');
     const stop = new AbortController();
     process.once('SIGINT', () => { console.error('Stopping. Your bot is unlinked until you run this again.'); stop.abort(); setTimeout(() => process.exit(0), 2000).unref(); });
     try { return await runBot(argv.slice(1), { signal: stop.signal, base: process.env.GALORE_URL ? origin(process.env.GALORE_URL) : undefined }); }
@@ -48,11 +54,11 @@ async function main() {
     catch (error) { console.error(`galore: ${error.message}`); return error instanceof CliError ? error.code : 1; }
   }
   const { command, flags } = parse(argv);
-  if (!command || flags.help || command === 'help') { console.log(HELP); return 0; }
+  if (!command || flags.help || command === 'help') { console.log(await helpText()); return 0; }
   const galore = new Galore();
   if (command === 'example') { console.log(JSON.stringify(await galore.exampleRules(), null, 2)); return 0; }
-  if (command !== 'check') { console.error(HELP); return 2; }
-  for (const key of ['symbol', 'qty', 'price']) if (flags[key] === undefined) { console.error(`galore-sdk: --${key} is required\n\n${HELP}`); return 2; }
+  if (command !== 'check') { console.error(await helpText()); return 2; }
+  for (const key of ['symbol', 'qty', 'price']) if (flags[key] === undefined) { console.error(`galore-sdk: --${key} is required\n\n${await helpText()}`); return 2; }
   const agent = flags.agent || 'my-trading-agent';
   const qty = Number(flags.qty);
   const price = Number(flags.price);

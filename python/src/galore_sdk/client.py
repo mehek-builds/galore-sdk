@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 import urllib.error
 import urllib.request
+import uuid
 from typing import Any, Dict, Iterable, Mapping, Optional
 
 DEFAULT_BASE_URL = "https://trygalore.com/api/sandbox"
@@ -42,7 +44,12 @@ class Galore:
         self.timeout = timeout
 
     def _request(self, method: str, path: str, body: Optional[Mapping[str, Any]] = None) -> Json:
-        data = None if body is None else json.dumps(body).encode("utf-8")
+        try:
+            # allow_nan is on by default and emits the tokens NaN and Infinity, which are not JSON.
+            # A limit that survives as null, or as those tokens, is not a limit.
+            data = None if body is None else json.dumps(body, allow_nan=False).encode("utf-8")
+        except ValueError:
+            raise GaloreError("A number in the request is not finite") from None
         request = urllib.request.Request(
             self.base_url + path,
             data=data,
@@ -111,6 +118,17 @@ def make_rules(
     max_position_usd: Optional[float] = None,
 ) -> Json:
     """Build a rules dict in the live permissions shape. Live, connection_id comes from galore_connection."""
+    for name, value in (
+        ("max_order_usd", max_order_usd),
+        ("max_daily_usd", max_daily_usd),
+        ("max_quantity", max_quantity),
+        ("max_orders_per_day", max_orders_per_day),
+        ("days", days),
+        ("confirm_above_usd", confirm_above_usd),
+        ("max_position_usd", max_position_usd),
+    ):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isfinite(value):
+            raise GaloreError(f"{name} must be a finite number")
     rules: Json = {
         "connectionId": connection_id,
         "agents": list(agents),
@@ -144,8 +162,9 @@ def make_order(
     valid_for_seconds: float = 60,
 ) -> Json:
     """Build an order in the live submit_existing_order shape. Keep event_id stable for retries of the same trade."""
-    import uuid
-
+    for name, value in (("quantity", quantity), ("limit_price", limit_price), ("valid_for_seconds", valid_for_seconds)):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isfinite(value):
+            raise GaloreError(f"{name} must be a finite number")
     return {
         "eventId": event_id or f"trade-{uuid.uuid4().hex[:12]}",
         "connectionId": connection_id,

@@ -88,7 +88,13 @@ async function answer(bot, req) {
   if (!METHODS.includes(req.method) || typeof bot[req.method] !== 'function') return { ok: false, error: `This bot has no ${req.method}().` };
   try {
     const value = await bot[req.method](...(Array.isArray(req.args) ? req.args : []));
-    return { ok: true, result: value === undefined ? null : JSON.parse(JSON.stringify(value)) };
+    if (value === undefined) return { ok: true, result: null };
+    // JSON.stringify turns NaN and Infinity into null. A null buying power is not a buying power.
+    const text = JSON.stringify(value, (key, item) => {
+      if (typeof item === 'number' && !Number.isFinite(item)) throw new Error(`The answer had a non-finite number${key ? ` (${key})` : ''}.`);
+      return item;
+    });
+    return { ok: true, result: JSON.parse(text) };
   } catch (e) { return { ok: false, error: short(e) }; }
 }
 
