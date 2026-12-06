@@ -44,3 +44,11 @@ galore = "galore_sdk.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/galore_sdk"]
+
+[tool.mypy]
+strict = true
+mypy_path = "src"
+packages = ["galore_sdk"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+show_error_codes = true

@@ -57,23 +57,42 @@ if(!s.done)setTimeout(tick,700)}tick();</script></body></html>`;
  * An `ask` for guidedSetup that shows each question on a private local page instead of a terminal. `ask.show(line)`
  * adds a status line (sign-in messages); `ask.guide(g)` sets the broker's how-to; `ask.close()` marks it finished. The page opens on the first question.
  */
+/**
+ * @typedef {{ id: string, text: string, secret: boolean, multiline: boolean, hint: string, n: number, total: number }} PageQuestion
+ * @typedef {{ guide: { name?: string, logo?: string, where?: string, steps?: string[], note?: string } | null, saved: string[], log: string[], question: PageQuestion | null, done: boolean, error: string | null }} PageState
+ */
+
+/**
+ * @param {{ browser?: (url: string) => void, out?: (line: string) => void, timeoutMs?: number }} [options]
+ * @returns {import('./guides.js').Ask & { address: () => string | undefined }}
+ */
 export function pageAsk({ browser, out = () => {}, timeoutMs = 30 * 60_000 } = {}) {
   const token = randomBytes(24).toString('base64url');
+  /** @type {PageState} */
   const state = { guide: null, saved: [], log: [], question: null, done: false, error: null };
-  let server, address, pending = null, seq = 0;
+  /** @type {Promise<import('node:http').Server> | undefined} */
+  let server;
+  /** @type {string | undefined} */
+  let address;
+  /** @type {{ id: string, resolve: (value: string) => void } | null} */
+  let pending = null;
+  let seq = 0;
 
   const start = () => server ??= new Promise((resolve, reject) => {
     const s = createServer((req, res) => {
       const host = req.headers.host, prefix = `/${token}`;
+      /** @param {number} code @param {string} type @param {string} body */
       const send = (code, type, body) => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' }); res.end(body); };
-      if (host !== `127.0.0.1:${s.address().port}` || !(req.url === prefix || req.url.startsWith(prefix + '/'))) return send(404, 'text/plain', 'Not found');
-      const path = req.url.slice(prefix.length);
+      const bound = s.address();
+      const url = req.url ?? '';
+      if (!bound || typeof bound === 'string' || host !== `127.0.0.1:${bound.port}` || !(url === prefix || url.startsWith(prefix + '/'))) return send(404, 'text/plain', 'Not found');
+      const path = url.slice(prefix.length);
       if (req.method === 'GET' && (path === '' || path === '/')) return send(200, 'text/html; charset=utf-8', PAGE);
       if (req.method === 'GET' && path === '/state') return send(200, 'application/json', JSON.stringify({ guide: state.guide, saved: state.saved, log: state.log, done: state.done, error: state.error, question: state.question && { id: state.question.id, text: state.question.text, secret: state.question.secret, multiline: state.question.multiline, hint: state.question.hint, n: state.question.n, total: state.question.total } }));
       if (req.method === 'POST' && path === '/answer' && /^application\/json\b/.test(req.headers['content-type'] ?? '')) {
         let body = '';
         req.setEncoding('utf8');
-        req.on('data', c => { body += c; if (body.length > 64_000) req.destroy(); });
+        req.on('data', (/** @type {string} */ c) => { body += c; if (body.length > 64_000) req.destroy(); });
         req.on('end', () => {
           let a; try { a = JSON.parse(body); } catch { return send(400, 'text/plain', 'Bad answer'); }
           if (!pending || a?.id !== state.question?.id || typeof a.value !== 'string') return send(409, 'text/plain', 'That question has passed');
@@ -87,31 +106,38 @@ export function pageAsk({ browser, out = () => {}, timeoutMs = 30 * 60_000 } = {
     });
     s.on('error', reject);
     s.listen(0, '127.0.0.1', () => {
-      address = `http://127.0.0.1:${s.address().port}/${token}`;
+      const listening = s.address();
+      if (!listening || typeof listening === 'string') throw new TypeError('The keys page has no port.');
+      address = `http://127.0.0.1:${listening.port}/${token}`;
       out(`Opened a private page on this computer for your keys:\n${address}\nType your keys there, not in the chat.`);
+      if (!browser) throw new TypeError('browser is not a function');
       browser(address);
       resolve(s);
     });
   });
 
-  const ask = async (text, secret = false, multiline = false, { hint = '', n = 0, total = 0, label = '' } = {}) => {
+  /** @type {import('./guides.js').Ask & { address: () => string | undefined }} */
+  const ask = async (/** @type {string} */ text, secret = false, multiline = false, { hint = '', n = 0, total = 0, label = '' } = {}) => {
     await start();
     if (pending) throw new Error('One question at a time.');
     const id = String(++seq);
     state.question = { id, text, secret, multiline, hint, n, total };
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { if (pending?.id === id) { pending = null; state.question = null; const e = new Error('Nobody answered on the keys page for 30 minutes. Run the same command again.'); void ask.close(e); reject(e); } }, timeoutMs);
+      const timer = setTimeout(() => { if (pending?.id === id) { pending = null; state.question = null; const e = new Error('Nobody answered on the keys page for 30 minutes. Run the same command again.'); void ask.close?.(e); reject(e); } }, timeoutMs);
       timer.unref?.();
-      pending = { id, resolve: v => { clearTimeout(timer); if (label && v) state.saved.push(label); resolve(v); } };
+      pending = { id, resolve: (/** @type {string} */ v) => { clearTimeout(timer); if (label && v) state.saved.push(label); resolve(v); } };
     });
   };
   /** The broker's how-to, shown as steps with a button to the broker's page. */
-  ask.guide = g => { state.guide = g; };
-  ask.show = line => { state.log.push(String(line)); if (state.log.length > 400) state.log.shift(); };
-  ask.close = async (failure) => {
+  ask.guide = (/** @type {PageState['guide']} */ g) => { state.guide = g; };
+  ask.show = (/** @type {string} */ line) => { state.log.push(String(line)); if (state.log.length > 400) state.log.shift(); };
+  ask.close = async (/** @type {unknown} */ failure) => {
     if (state.done) return;
     state.done = true;
-    if (failure) state.error = String(failure?.message ?? failure).split('\n')[0].slice(0, 300);
+    if (failure) {
+      const reason = typeof failure === 'object' && failure !== null && 'message' in failure && failure.message != null ? failure.message : failure;
+      state.error = String(reason).split('\n')[0]?.slice(0, 300) ?? '';
+    }
     if (!server) return;
     const s = await server;
     // Long enough for the page to see "All set", then the page is gone.
