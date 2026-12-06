@@ -43,6 +43,6 @@ Read TLC with `/statechart`. The chart is `proofs/charts/end-to-end.mmd`. The fu
 - `js/src/index.js`: `Galore.check`
 - `js/src/bot.js`: `runBot` connect, next, 401, and the `answer` submit call
 - Not in this repo, named as such in the spec: `ChangeRules`, and the server's choice to put `submit` on `/v1/bot/next`
-- Synced at commit `PENDING`
+- Synced at commit `70e9553`
 
 Not covered: the hosted rule engine's own decision, broker idempotency inside `bots/*.mjs`, credential file mode, and a 409 between two connectors. The 409 case stays in `verify-bot-session`.
