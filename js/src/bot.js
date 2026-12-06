@@ -9,6 +9,7 @@ import { probeBrokerSetup } from './bot/broker-probes.js';
 import { CliError, apiKey, request, run as runLive, openBrowser } from './live.js';
 import { applySettings, guidedSetup, guideText, terminalAsk, savedSettings } from './bot/setup.js';
 import { GUIDES } from './bot/guides.js';
+import { pageAsk } from './bot/page.js';
 
 export const BOT_HELP = `Link your trading bot to Galore. Your broker keys stay on this computer.
   galore bot check <file>   Set up and check your broker key. Nothing is sent.
@@ -91,8 +92,12 @@ async function answer(bot, req) {
   } catch (e) { return { ok: false, error: short(e) }; }
 }
 
-export async function runBot(argv, { env = process.env, out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), fetchImpl = fetch, wait = sleep, signal, base, login = runLive, ask = process.stdin.isTTY ? terminalAsk() : undefined, browser = openBrowser } = {}) {
+export async function runBot(argv, { env = process.env, out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), fetchImpl = fetch, wait = sleep, signal, base, login = runLive, ask = 'auto', browser = openBrowser } = {}) {
   base = base || 'https://connect.trygalore.com';
+  // Keys are typed on a private page on this computer, so an AI app running this never has to ask for them in its chat.
+  // On a remote machine (SSH, CI) that page can't be opened: ask in the terminal there, or explain what is missing.
+  const remote = Boolean(env.SSH_CONNECTION || env.SSH_TTY || env.CI);
+  if (ask === 'auto') ask = !remote ? pageAsk({ browser, out }) : process.stdin.isTTY ? terminalAsk() : null;
   const [first, second] = argv;
   if (!first || first === 'help' || first === '--help') { out(BOT_HELP); return 0; }
   const checkOnly = first === 'check' || first === 'setup', redo = first === 'setup';
@@ -106,12 +111,18 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
   const guide = GUIDES[broker], saved = savedSettings(broker, env).values ?? {};
   // Setup again: a broker with a sign-in (Schwab, weekly) only signs in again when its keys are already saved.
   let signInOnly = redo && guide?.signIn && names.every(n => guide.settings[n]?.auto || saved[n]);
-  if (signInOnly && ask && /^n/i.test(await ask(`Keep your saved ${guide.name} keys? (Enter for yes, n to enter new ones) `))) signInOnly = false;
-  const todo = signInOnly ? names.filter(n => guide.settings[n]?.auto) : redo ? names : missing;
-  if (todo.length) {
-    if (!ask || !guide) throw new CliError(notReady(resolve(path), todo));
-    await guidedSetup({ broker, missing: todo, ask, out, browser, fetchImpl, env });
-  }
+  let failed;
+  try {
+    if (signInOnly && ask && /^n/i.test(await ask(`Keep your saved ${guide.name} keys? (Enter for yes, n to enter new ones) `))) signInOnly = false;
+    const todo = signInOnly ? names.filter(n => guide.settings[n]?.auto) : redo ? names : missing;
+    if (todo.length) {
+      if (!ask || !guide) throw new CliError(notReady(resolve(path), todo));
+      const show = ask.show ? s => { out(s); ask.show(s); } : out;
+      await guidedSetup({ broker, missing: todo, ask, out: show, browser, fetchImpl, env });
+    }
+  } catch (e) { failed = e; throw e; }
+  // The keys page says whether it worked, then goes away.
+  finally { await ask?.close?.(failed); }
   const { bot, hash } = await loadBot(path, { fetchImpl, out, env });
   const access = await checkKey(bot, out);
   if (checkOnly) return access === 'trading' ? 0 : access === 'read_only' || access === 'not_accepted' ? 1 : 2;

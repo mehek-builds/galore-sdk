@@ -12,8 +12,10 @@ export async function schwabSignIn({ values, ask, out, browser, fetchImpl = fetc
   const id = values.SCHWAB_CLIENT_ID, secret = values.SCHWAB_CLIENT_SECRET;
   if (!id || !secret) throw new Error('Schwab needs the App Key and Secret first.');
   const link = `https://api.schwabapi.com/v1/oauth/authorize?client_id=${encodeURIComponent(id)}&redirect_uri=${encodeURIComponent(SCHWAB_CALLBACK)}`;
-  out(`\nNow sign in to Schwab and allow access. Opening:\n${link}`);
+  out('\nNow sign in to Schwab and allow access. Opening Schwab\'s sign-in page.');
   browser(link);
+  // The link carries the App Key, so it goes on the keys page (or the terminal), not into an AI's chat.
+  (ask.show ?? out)(`If it did not open: ${link}`);
   out('When you finish, your browser shows a page that does not load. That is expected.');
   let code = null;
   while (!code) {
