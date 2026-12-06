@@ -62,8 +62,8 @@ Rule fields (live `permissions` shape): `connectionId`, `agents`, `instruments`,
 Your bot keeps its broker keys; Galore checks each trade first. Copy your broker's sample from [bots/](https://github.com/mehek-builds/galore-sdk/tree/main/bots), then:
 
 ```bash
-npx galore-sdk bot check ./schwab.mjs   # can the key trade? nothing is sent
-npx galore-sdk bot ./schwab.mjs         # link it; keep the window open
+npx -y github:mehek-builds/galore-sdk bot check ./schwab.mjs   # can the key trade? nothing is sent
+npx -y github:mehek-builds/galore-sdk bot ./schwab.mjs         # link it; keep the window open
 ```
 
 ## Real trades
