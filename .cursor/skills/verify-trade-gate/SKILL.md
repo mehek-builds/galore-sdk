@@ -42,6 +42,6 @@ Read a TLC result with `/statechart`. The chart is `proofs/charts/trade-check.mm
 - `js/src/index.js`: `Galore.check` (the decision is recorded, nothing is sent)
 - `js/src/bot.js`: `answer`, and the `for` loop in `runBot` that calls it for each request
 - Model: `proofs/tla/TradeGate.tla`
-- Synced at commit `PENDING`
+- Synced at commit `d8855e4`
 
 Not covered: the hosted practice API's own rule engine, broker `submit` implementations, and what the Galore server decided before it asked for `submit`.

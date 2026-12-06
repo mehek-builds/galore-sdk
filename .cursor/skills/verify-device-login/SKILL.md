@@ -35,6 +35,6 @@ Read TLC with `/statechart` if you draw this one. There is no committed chart. T
 
 - `js/src/live.js`: `run` for `login`, `origin`
 - Model: `proofs/tla/DeviceLogin.tla`
-- Synced at commit `PENDING`
+- Synced at commit `d8855e4`
 
 Not covered: credential file mode, symlink replacement, and the browser open. Those are in `js/test/properties.test.js`.
