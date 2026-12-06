@@ -70,7 +70,8 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
     ...(bot.capabilities ? { capabilities: bot.capabilities } : {}), approvalOrigins: [...(bot.approvalOrigins ?? [])], methods: METHODS.filter(m => typeof bot[m] === 'function') };
   const post = (path, body) => request(base, path, { method: 'POST', body, key, fetchImpl });
 
-  let session, backoff = 1000, announced = false;
+  let session, backoff = 1000, announced = false, waiting = false;
+  const working = new Set();
   const stop = async () => { if (session) await post('/v1/bot/disconnect', { session }).catch(() => {}); };
   signal?.addEventListener('abort', () => { void stop(); }, { once: true });
   while (!signal?.aborted) {
@@ -78,22 +79,25 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
       if (!session) {
         const r = await post('/v1/bot/connect', info);
         if (r.status === 401) throw new CliError('Galore did not accept this computer\'s key. Run: galore login');
+        if (r.status === 409) { if (!waiting) err(r.value?.message ?? 'Another computer has this bot linked.'); waiting = true; await wait(30000); continue; }
         if (r.status !== 200) throw new CliError(r.value?.message ?? `Galore refused the link (HTTP ${r.status}).`);
-        session = r.value.session;
+        session = r.value.session; waiting = false;
         if (!announced) { out(`Linked: your ${info.venue} bot (${info.environment === 'live' ? 'real money' : 'practice'}). Keep this window open.\nNext: ask your AI to set rules for ${info.venue} in Galore, then approve them.`); announced = true; }
         else out('Reconnected.');
       }
       const r = await post('/v1/bot/next', { session, wait_ms: 25000 });
-      if (r.status === 409) { session = undefined; continue; }
+      if (r.status === 409) { session = undefined; err('Galore ended this link. Linking again.'); await wait(5000); continue; }
       if (r.status === 401) throw new CliError('This computer\'s key was revoked. Run: galore login');
       if (r.status === 429) { await wait(Number(r.headers.get('retry-after') ?? 5) * 1000); continue; }
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
       backoff = 1000;
       // Each request is answered once. A send is never retried here: Galore looks the order up by its id instead.
-      await Promise.all((r.value.requests ?? []).map(async req => {
-        const result = await answer(bot, req);
-        await post('/v1/bot/reply', { session, id: req.id, ...result }).catch(() => {});
-      }));
+      // Answered side by side, so a slow send never holds up a status read.
+      for (const req of r.value.requests ?? []) {
+        const at = session;
+        const job = answer(bot, req).then(result => post('/v1/bot/reply', { session: at, id: req.id, ...result })).catch(() => {}).finally(() => working.delete(job));
+        working.add(job);
+      }
     } catch (e) {
       if (e instanceof CliError) { await stop(); throw e; }
       if (signal?.aborted) break;
@@ -101,6 +105,7 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
       await wait(backoff); backoff = Math.min(backoff * 2, 30000);
     }
   }
+  await Promise.all(working);
   await stop();
   return 0;
 }

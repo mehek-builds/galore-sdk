@@ -1,7 +1,7 @@
 """Trusted Windows-side bridge for the official MetaTrader5 Python package.
 Run beside an already authenticated terminal. Never pass broker secrets through an agent.
 Only exchange limit orders on a USD netting account are supported by the gateway ops (submit, order, cancel ...).
-The sample_* ops serve examples/bots/mt5.mjs: buy limit orders on a USD netting account (retail or exchange), checked with
+The sample_* ops serve mt5.mjs: buy limit orders on a USD netting account (retail or exchange), checked with
 the terminal's own order_check, sent once with order_send, and found again by magic number and comment.
 Docs: https://www.mql5.com/en/docs/python_metatrader5/mt5ordersend_py, mt5ordercheck_py, mt5symbolinfo_py,
 mt5ordersget_py, mt5historyordersget_py, mt5historydealsget_py, mt5positionsget_py, mt5accountinfo_py,
@@ -118,7 +118,7 @@ class TerminalBridge:
             'terminal': {'connected': bool(t.connected), 'trade_allowed': bool(t.trade_allowed)},
         }
 
-    # ---- Sample bot ops (examples/bots/mt5.mjs). They never cancel or modify, and order_send runs once per client id.
+    # ---- Sample bot ops (mt5.mjs). They never cancel or modify, and order_send runs once per client id.
 
     def sample_account(self, trading=True):
         """The configured USD account in the configured mode, on a netting account. Reads need no trading switches."""
