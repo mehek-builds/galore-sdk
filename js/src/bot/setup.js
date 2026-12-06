@@ -10,10 +10,11 @@ import { GUIDES } from './guides.js';
 export const settingsFile = (broker, env = process.env) => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'galore', 'bots', `${broker}.json`);
 export function savedSettings(broker, env = process.env) { try { return JSON.parse(readFileSync(settingsFile(broker, env), 'utf8')); } catch { return {}; } }
 
-/** Saved settings fill in whatever the environment doesn't already set. */
+/** Saved settings fill in the environment and replace stale values in it. */
 export function applySettings(broker, env = process.env, target = process.env) {
   const saved = savedSettings(broker, env);
-  for (const [k, v] of Object.entries(saved.values ?? {})) if (!target[k] && typeof v === 'string') target[k] = v;
+  // Saved answers win: an old `export` from earlier instructions must not shadow what setup just saved.
+  for (const [k, v] of Object.entries(saved.values ?? {})) if (typeof v === 'string' && v) target[k] = v;
   return saved;
 }
 
@@ -27,12 +28,35 @@ function save(broker, env, values) {
   return file;
 }
 
-/** Terminal questions. Secrets are not echoed. */
+/**
+ * Terminal questions. Secrets are read in raw mode and never drawn, so a backspace can't redraw them. `multiline`
+ * keeps reading pasted lines until a line with -----END, for keys that come as a PEM block.
+ */
 export function terminalAsk(input = process.stdin, output = process.stdout) {
-  return (question, secret = false) => new Promise(resolve => {
-    const rl = createInterface({ input, output, terminal: true });
-    if (secret) rl._writeToOutput = s => { if (s.includes(question)) output.write(s); else if (s.includes('\n')) output.write('\n'); };
-    rl.question(question, answer => { rl.close(); resolve(answer.trim()); });
+  return (question, secret = false, multiline = false) => new Promise((resolve, reject) => {
+    if (!secret || !input.isTTY || typeof input.setRawMode !== 'function') {
+      const rl = createInterface({ input, output, terminal: true }), lines = [];
+      if (!multiline) return rl.question(question, a => { rl.close(); resolve(a.trim()); });
+      output.write(question);
+      rl.on('line', l => { lines.push(l); if (/-----END/.test(l) || (lines.length === 1 && !/-----BEGIN/.test(l))) { rl.close(); resolve(lines.join('\n').trim()); } });
+      return;
+    }
+    output.write(question + (multiline ? '(paste it, then press Enter) ' : '') + '(hidden) ');
+    let value = '';
+    input.setRawMode(true); input.resume(); input.setEncoding('utf8');
+    const done = (err) => { input.setRawMode(false); input.pause(); input.off('data', onData); output.write('\n'); err ? reject(err) : resolve(value.trim()); };
+    const onData = chunk => {
+      for (const ch of chunk) {
+        if (ch === '\u0003') return done(new Error('Stopped.'));
+        if (ch === '\r' || ch === '\n') {
+          if (multiline && /-----BEGIN/.test(value) && !/-----END[^\n]*-----/.test(value)) { value += '\n'; continue; }
+          return done();
+        }
+        if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1);
+        else if (ch >= ' ') value += ch;
+      }
+    };
+    input.on('data', onData);
   });
 }
 
@@ -51,18 +75,20 @@ export function guideText(broker, missing) {
 export async function guidedSetup({ broker, missing, ask, out, browser, fetchImpl = fetch, env = process.env }) {
   const g = GUIDES[broker];
   if (!g) throw new Error(`No guide for ${broker}.`);
-  out(`\nLet's set up ${g.name}. Your answers stay on this computer.\n`);
-  out(`Open ${g.where}`);
-  g.steps.forEach((s, i) => out(`  ${i + 1}. ${s}`));
-  if (g.note) out(`Note: ${g.note}`);
-  out('');
+  if (missing.some(n => g.settings[n] && !g.settings[n].auto)) {
+    out(`\nLet's set up ${g.name}. Your answers stay on this computer.\n`);
+    out(`Open ${g.where}`);
+    g.steps.forEach((s, i) => out(`  ${i + 1}. ${s}`));
+    if (g.note) out(`Note: ${g.note}`);
+    out('');
+  } else out(`\nSigning in to ${g.name} again. Your keys are already saved.`);
   const values = {};
   for (const name of missing) {
     const s = g.settings[name];
     if (!s || s.auto) continue;
     out(s.where);
     let v = '';
-    while (!v) v = await ask(`${s.label}: `, Boolean(s.secret));
+    while (!v) v = await ask(`${s.label}: `, Boolean(s.secret), Boolean(s.multiline));
     values[name] = v;
     process.env[name] = v;
   }

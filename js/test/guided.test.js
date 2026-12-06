@@ -36,4 +36,25 @@ test('Schwab: asks only for App Key and Secret, signs in for the rest, and saves
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).values, { SCHWAB_CLIENT_ID: 'app-key', SCHWAB_CLIENT_SECRET: 'app-secret', SCHWAB_REFRESH_TOKEN: 'r', SCHWAB_ACCOUNT_NUMBER: '33334444' });
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.match(outs.join('\n'), /Ready For Use/);
+  // A week later: setup again only signs in; the App Key and Secret are not asked for.
+  asked.length = 0;
+  process.env.SCHWAB_REFRESH_TOKEN = 'stale-export';
+  await runBot(['setup', join(dir, 'schwab.mjs')], { env: { XDG_CONFIG_HOME: cfg }, fetchImpl, out: () => {}, ask: async (q, secret) => { asked.push([q, secret]); return answers[q]; }, browser: () => {} });
+  assert.deepEqual(asked.map(a => a[0]), ['Copy the whole address from the address bar and paste it here: ']);
+  assert.equal(process.env.SCHWAB_REFRESH_TOKEN, 'r');
+});
+
+test('hidden answers never reach the screen, even after a backspace, and a pasted PEM key keeps every line', async () => {
+  const { PassThrough } = await import('node:stream');
+  const { terminalAsk } = await import('../src/bot/setup.js');
+  const make = () => { const input = new PassThrough(); input.isTTY = true; input.setRawMode = () => input; const shown = []; const output = { write: s => { shown.push(s); return true; } }; return { input, output, shown }; };
+  const a = make();
+  const secret = terminalAsk(a.input, a.output)('Secret: ', true);
+  a.input.write('hunter2X\u007f\r');
+  assert.equal(await secret, 'hunter2');
+  assert.ok(!a.shown.join('').includes('hunter'));
+  const b = make();
+  const pem = terminalAsk(b.input, b.output)('Private key: ', true, true);
+  b.input.write('-----BEGIN EC PRIVATE KEY-----\rAAAA\rBBBB\r-----END EC PRIVATE KEY-----\r');
+  assert.equal(await pem, '-----BEGIN EC PRIVATE KEY-----\nAAAA\nBBBB\n-----END EC PRIVATE KEY-----');
 });

@@ -7,7 +7,7 @@ import { resolve, basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { probeBrokerSetup } from './bot/broker-probes.js';
 import { CliError, apiKey, request, run as runLive, openBrowser } from './live.js';
-import { applySettings, guidedSetup, guideText, terminalAsk } from './bot/setup.js';
+import { applySettings, guidedSetup, guideText, terminalAsk, savedSettings } from './bot/setup.js';
 import { GUIDES } from './bot/guides.js';
 
 export const BOT_HELP = `Link your trading bot to Galore. Your broker keys stay on this computer.
@@ -103,9 +103,12 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
   const broker = brokerOf(path);
   applySettings(broker, env);
   const { names, missing } = settingsNeeded(readFileSync(resolve(path), 'utf8'));
-  const todo = redo ? names : missing;
+  const guide = GUIDES[broker], saved = savedSettings(broker, env).values ?? {};
+  // Setup again: a broker with a sign-in (Schwab, weekly) only signs in again when its keys are already saved.
+  const signInOnly = redo && guide?.signIn && names.every(n => guide.settings[n]?.auto || saved[n]);
+  const todo = signInOnly ? names.filter(n => guide.settings[n]?.auto) : redo ? names : missing;
   if (todo.length) {
-    if (!ask) throw new CliError(notReady(resolve(path), todo));
+    if (!ask || !guide) throw new CliError(notReady(resolve(path), todo));
     await guidedSetup({ broker, missing: todo, ask, out, browser, fetchImpl, env });
   }
   const { bot, hash } = await loadBot(path, { fetchImpl, out, env });

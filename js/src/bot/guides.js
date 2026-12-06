@@ -3,6 +3,7 @@
 import { schwabSignIn, SCHWAB_CALLBACK } from './schwab-signin.js';
 
 const s = (label, where, secret = false) => ({ label, where, secret });
+// `auto` settings come from the guide's sign-in; on `setup` only the sign-in runs again when the rest is saved.
 const NO_WITHDRAW = 'Turn trading on. Leave withdrawals off.';
 
 export const GUIDES = {
@@ -37,7 +38,7 @@ export const GUIDES = {
     steps: ['Sign in with your Coinbase login.', 'Click Create API key and give it a nickname.', 'Under API restrictions, turn on View and Trade. Leave Transfer off.',
       'Under Advanced Settings, choose ECDSA.', 'Click Create API key and enter your 2FA code.', 'Copy the key name and private key from the window.'],
     settings: { COINBASE_KEY_NAME: s('Key name', 'Starts with organizations/ and is shown in the window.'),
-      COINBASE_PRIVATE_KEY: s('Private key (one line is fine)', 'Starts with -----BEGIN EC PRIVATE KEY----- in the same window.', true) },
+      COINBASE_PRIVATE_KEY: { ...s('Private key', 'Starts with -----BEGIN EC PRIVATE KEY-----. Paste all of it.', true), multiline: true } },
   },
   binance: {
     name: 'Binance', where: 'https://www.binance.com/en/my/settings/api-management',
@@ -86,7 +87,7 @@ export const GUIDES = {
   tradovate: {
     name: 'Tradovate', where: 'https://trader.tradovate.com',
     steps: ['You need a live account with more than $1,000.', 'Open Application Settings, then Add-Ons, and buy API Access.', 'Open the API Access tab and click Generate API Key.',
-      'Sign the agreement, choose trading and read, and Generate.', 'Copy the key details now. They show once.', 'Ask your AI to turn them into an access token.'],
+      'Sign the agreement, choose trading and read, and Generate.', 'Copy the key details now. They show once.', 'Get an access token with them, as shown at api.tradovate.com.'],
     note: 'API Access is a paid monthly add-on. Access tokens last about 80 minutes.',
     settings: { TRADOVATE_ACCESS_TOKEN: s('Access token', 'Made from your API key details.', true), TRADOVATE_ACCOUNT_ID: s('Account ID', 'Your numeric Tradovate account ID.') },
   },
@@ -106,7 +107,7 @@ export const GUIDES = {
   polymarket: {
     name: 'Polymarket', where: 'https://polymarket.com',
     steps: ['Copy your wallet address from the profile menu.', 'Signed up by email? Open reveal.magic.link/polymarket, click Export Private Key, and save it.',
-      'Ask your AI to make your API key, secret and passphrase from that private key.'],
+      'Make your API key, secret and passphrase from it, as shown at docs.polymarket.com (search: API keys).'],
     note: 'Your private key controls your money. Polymarket never asks for it.',
     settings: { POLYMARKET_ADDRESS: s('Wallet address', 'From the profile menu.'), POLYMARKET_API_KEY: s('API key', 'Made from your private key.'),
       POLYMARKET_SECRET: s('API secret', 'Made with the API key.', true), POLYMARKET_PASSPHRASE: s('API passphrase', 'Made with the API key.', true) },
