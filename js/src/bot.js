@@ -6,11 +6,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { resolve, basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { probeBrokerSetup } from './bot/broker-probes.js';
-import { CliError, apiKey, request, run as runLive } from './live.js';
+import { CliError, apiKey, request, run as runLive, openBrowser } from './live.js';
+import { applySettings, guidedSetup, guideText, terminalAsk } from './bot/setup.js';
+import { GUIDES } from './bot/guides.js';
 
 export const BOT_HELP = `Link your trading bot to Galore. Your broker keys stay on this computer.
-  galore bot check <module>   Check your broker key can trade. Nothing is sent.
-  galore bot <module>         Link the bot and keep it linked (Ctrl+C stops)
+  galore bot check <file>   Set up and check your broker key. Nothing is sent.
+  galore bot <file>         Link the bot and keep it linked (Ctrl+C stops)
+  galore bot setup <file>   Enter your broker settings again (for example after a new key)
 
 <module> is your bot's Galore module, for example a copy of one of the samples:
 https://github.com/mehek-builds/galore-sdk/tree/main/bots`;
@@ -39,6 +42,10 @@ async function fetchSample(path, { fetchImpl = fetch, out = () => {} } = {}) {
   out(`Saved Galore's ${name} in ${folder}`);
 }
 
+const brokerOf = path => basename(path).replace(/\.mjs$/, '');
+const notReady = (file, missing) => [GUIDES[brokerOf(file)] ? `${GUIDES[brokerOf(file)].name} needs a few settings first.` : `${basename(file)} needs these settings: ${missing.join(', ')}.`,
+  guideText(brokerOf(file), missing) || `What each one is: ${SAMPLES_URL}`, `Run this in a terminal and it will ask for each one.`].join('\n');
+
 /** Every setting a module reads with env('NAME') and no default, so a first-timer sees the whole list at once. */
 export function settingsNeeded(text, environment = process.env) {
   const names = [...new Set([...text.matchAll(/\benv\(\s*'([A-Z][A-Z0-9_]*)'\s*\)/g)].map(m => m[1]))];
@@ -46,7 +53,6 @@ export function settingsNeeded(text, environment = process.env) {
 }
 
 export async function loadBot(path, opts = {}) {
-  if (!existsSync(resolve(path))) await fetchSample(path, opts);
   const file = realpathSync(resolve(path));
   const hash = createHash('sha256').update(readFileSync(file)).digest('hex');
   const source = await import(pathToFileURL(file).href);
@@ -56,7 +62,7 @@ export async function loadBot(path, opts = {}) {
   catch (e) {
     const { names, missing } = settingsNeeded(readFileSync(file, 'utf8'), opts.env ?? process.env);
     if (/^Set [A-Z0-9_]+ in your bot's environment/.test(short(e)) && missing.length)
-      throw new CliError(`${basename(file)} needs your broker settings. Missing: ${missing.join(', ')}.\nSet each one first, for example:\n  export ${missing[0]}=your-value\nWhat each one is: ${SAMPLES_URL}\nThen run this again.${names.length > missing.length ? ` (Already set: ${names.filter(n => !missing.includes(n)).join(', ')}.)` : ''}`);
+      throw new CliError(notReady(file, missing));
     throw e;
   }
   const missing = REQUIRED.filter(m => typeof bot?.[m] !== 'function');
@@ -72,6 +78,7 @@ export async function checkKey(bot, out) {
   const access = report?.writeAccess ?? 'unknown';
   out(`${venue}: the key ${WORDS[access] ?? WORDS.unknown}`);
   for (const p of report?.problems ?? []) out(`Note: ${String(p).replace(/_/g, ' ')}`);
+  if ((report?.problems ?? []).includes('login_expired') || access === 'not_accepted') out('To enter your settings again, run the same command with setup instead of check.');
   return access;
 }
 
@@ -84,13 +91,23 @@ async function answer(bot, req) {
   } catch (e) { return { ok: false, error: short(e) }; }
 }
 
-export async function runBot(argv, { env = process.env, out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), fetchImpl = fetch, wait = sleep, signal, base, login = runLive } = {}) {
+export async function runBot(argv, { env = process.env, out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), fetchImpl = fetch, wait = sleep, signal, base, login = runLive, ask = process.stdin.isTTY ? terminalAsk() : undefined, browser = openBrowser } = {}) {
   base = base || 'https://connect.trygalore.com';
   const [first, second] = argv;
   if (!first || first === 'help' || first === '--help') { out(BOT_HELP); return 0; }
-  const checkOnly = first === 'check';
+  const checkOnly = first === 'check' || first === 'setup', redo = first === 'setup';
   const path = checkOnly ? second : first;
-  if (!path) throw new CliError('Name your bot module, for example: galore bot ./schwab.mjs');
+  if (!path) throw new CliError('Name your broker file, for example: galore bot ./schwab.mjs');
+  if (!existsSync(resolve(path))) await fetchSample(path, { fetchImpl, out });
+  // Settings saved by an earlier setup fill in what the environment doesn't set; anything still missing is asked for.
+  const broker = brokerOf(path);
+  applySettings(broker, env);
+  const { names, missing } = settingsNeeded(readFileSync(resolve(path), 'utf8'));
+  const todo = redo ? names : missing;
+  if (todo.length) {
+    if (!ask) throw new CliError(notReady(resolve(path), todo));
+    await guidedSetup({ broker, missing: todo, ask, out, browser, fetchImpl, env });
+  }
   const { bot, hash } = await loadBot(path, { fetchImpl, out, env });
   const access = await checkKey(bot, out);
   if (checkOnly) return access === 'trading' ? 0 : access === 'read_only' || access === 'not_accepted' ? 1 : 2;
