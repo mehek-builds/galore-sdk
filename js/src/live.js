@@ -89,7 +89,7 @@ export function apiKey(env, base) {
     return apiKeyBrand(fromEnv);
   }
   const saved = readSaved(env);
-  if (isRecord(saved) && typeof saved['api_key'] === 'string' && saved['origin'] === base) return apiKeyBrand(saved['api_key']);
+  if (isRecord(saved) && typeof saved['api_key'] === 'string' && saved['api_key'] !== '' && saved['origin'] === base) return apiKeyBrand(saved['api_key']);
   throw new CliError(`No key for ${base}. Run: galore login`);
 }
 
@@ -106,7 +106,10 @@ export async function request(base, path, { method = 'GET', body, key, fetchImpl
   if (key) headers['authorization'] = `Bearer ${key}`;
   /** @type {RequestInit} */
   const init = { method, headers };
-  if (body !== undefined) init.body = JSON.stringify(body);
+  if (body !== undefined) init.body = JSON.stringify(body, (key, value) => {
+    if (typeof value === 'number' && !Number.isFinite(value)) throw new CliError(`${key || 'value'} must be a finite number`);
+    return value;
+  });
   const res = await fetchImpl(base + path, init);
   const text = await res.text();
   /** @type {unknown} */

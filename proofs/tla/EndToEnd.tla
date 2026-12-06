@@ -22,9 +22,9 @@ Agents == {"a", "b"}
 Phases == {"idle", "requested", "inflight"}
 
 VARIABLES
-  rules, decision, linked, phase, sent, acked, skew, replyLost, badRules, badRevoke
+  rules, decision, linked, phase, sent, acked, skew, replyLost, badRules, badRevoke, badSkew
 
-vars == <<rules, decision, linked, phase, sent, acked, skew, replyLost, badRules, badRevoke>>
+vars == <<rules, decision, linked, phase, sent, acked, skew, replyLost, badRules, badRevoke, badSkew>>
 
 Init ==
   /\ rules = "allow"
@@ -37,26 +37,27 @@ Init ==
   /\ replyLost = FALSE
   /\ badRules = FALSE
   /\ badRevoke = FALSE
+  /\ badSkew = FALSE
 
 TotalSent == sent["a"] + sent["b"]
 
 GaloreCheck ==
   /\ decision' = IF rules = "allow" THEN "allowed" ELSE "stopped"
-  /\ UNCHANGED <<rules, linked, phase, sent, acked, skew, replyLost, badRules, badRevoke>>
+  /\ UNCHANGED <<rules, linked, phase, sent, acked, skew, replyLost, badRules, badRevoke, badSkew>>
 
 ChangeRules ==
   /\ rules' = IF rules = "allow" THEN "block" ELSE "allow"
-  /\ UNCHANGED <<decision, linked, phase, sent, acked, skew, replyLost, badRules, badRevoke>>
+  /\ UNCHANGED <<decision, linked, phase, sent, acked, skew, replyLost, badRules, badRevoke, badSkew>>
 
 ContractSkew ==
   /\ skew = FALSE
   /\ skew' = TRUE
-  /\ UNCHANGED <<rules, decision, linked, phase, sent, acked, replyLost, badRules, badRevoke>>
+  /\ UNCHANGED <<rules, decision, linked, phase, sent, acked, replyLost, badRules, badRevoke, badSkew>>
 
 Connect(ag) ==
   /\ ~linked[ag]
   /\ linked' = [linked EXCEPT ![ag] = TRUE]
-  /\ UNCHANGED <<rules, decision, phase, sent, acked, skew, replyLost, badRules, badRevoke>>
+  /\ UNCHANGED <<rules, decision, phase, sent, acked, skew, replyLost, badRules, badRevoke, badSkew>>
 
 \* The client for-loop accepts every submit request. It does not look at the rules,
 \* a lost reply, or the contract version. Those are why a server might ask again.
@@ -66,12 +67,12 @@ Deliver(ag) ==
   /\ sent[ag] < 2
   /\ ~acked
   /\ phase' = [phase EXCEPT ![ag] = "requested"]
-  /\ UNCHANGED <<rules, decision, linked, sent, acked, skew, replyLost, badRules, badRevoke>>
+  /\ UNCHANGED <<rules, decision, linked, sent, acked, skew, replyLost, badRules, badRevoke, badSkew>>
 
 BeginSubmit(ag) ==
   /\ phase[ag] = "requested"
   /\ phase' = [phase EXCEPT ![ag] = "inflight"]
-  /\ UNCHANGED <<rules, decision, linked, sent, acked, skew, replyLost, badRules, badRevoke>>
+  /\ UNCHANGED <<rules, decision, linked, sent, acked, skew, replyLost, badRules, badRevoke, badSkew>>
 
 FinishSubmit(ag) ==
   /\ phase[ag] = "inflight"
@@ -79,19 +80,20 @@ FinishSubmit(ag) ==
   /\ sent' = [sent EXCEPT ![ag] = @ + 1]
   /\ badRules' = (badRules \/ (rules # "allow"))
   /\ badRevoke' = (badRevoke \/ acked)
+  /\ badSkew' = (badSkew \/ skew)
   /\ UNCHANGED <<rules, decision, linked, acked, skew, replyLost>>
 
 DropReply ==
   /\ TotalSent >= 1
   /\ replyLost = FALSE
   /\ replyLost' = TRUE
-  /\ UNCHANGED <<rules, decision, linked, phase, sent, acked, skew, badRules, badRevoke>>
+  /\ UNCHANGED <<rules, decision, linked, phase, sent, acked, skew, badRules, badRevoke, badSkew>>
 
 AckRevoke ==
   /\ ~acked
   /\ acked' = TRUE
   /\ phase' = [ag \in Agents |-> IF phase[ag] = "requested" THEN "idle" ELSE phase[ag]]
-  /\ UNCHANGED <<rules, decision, linked, sent, skew, replyLost, badRules, badRevoke>>
+  /\ UNCHANGED <<rules, decision, linked, sent, skew, replyLost, badRules, badRevoke, badSkew>>
 
 Next ==
   \/ GaloreCheck
@@ -117,6 +119,7 @@ TypeOK ==
   /\ replyLost \in BOOLEAN
   /\ badRules \in BOOLEAN
   /\ badRevoke \in BOOLEAN
+  /\ badSkew \in BOOLEAN
 
 \* No order reaches the brokerage unless the rules in force at that moment allowed it.
 RulesInForce == ~badRules
@@ -127,7 +130,8 @@ OneOrder == TotalSent <= 1
 \* A revoked permission is never honoured after revocation is acknowledged.
 NoSendAfterAck == ~badRevoke
 
-\* A different API contract is never acted on.
-NoSendOnSkew == ~skew \/ TotalSent = 0
+\* A send is not completed while the contract is already skewed.
+\* A skew that arrives after a send does not latch badSkew.
+NoSendOnSkew == ~badSkew
 
 ====

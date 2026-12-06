@@ -55,6 +55,11 @@ test('call maps 200, 422 and 429 to exit codes and sends JSON arguments', async 
   assert.match(h.errs.at(-1), /TSLA/);
   await assert.rejects(h.go(['call', 'history']), e => e instanceof CliError && e.code === 3 && /17 seconds/.test(e.message));
   await assert.rejects(h.go(['call', 'status', '[1]']), /JSON object/);
+  await assert.rejects(h.go(['call', 'status', '{"price":1e999}']), /must be a finite number/);
+  const emptyKey = harness({ '/v1/connection': [200, { account_id: 'a' }] });
+  mkdirSync(join(emptyKey.env.XDG_CONFIG_HOME, 'galore'), { recursive: true });
+  writeFileSync(join(emptyKey.env.XDG_CONFIG_HOME, 'galore', 'credentials.json'), JSON.stringify({ origin: BASE, api_key: '' }) + '\n');
+  await assert.rejects(emptyKey.go(['whoami']), /galore login/);
   await assert.rejects(h.go(['call', 'Bad-Name']), /Usage/);
 });
 
