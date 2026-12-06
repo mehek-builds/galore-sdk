@@ -102,7 +102,7 @@ export function pageAsk({ browser, out = () => {}, timeoutMs = 30 * 60_000 } = {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { if (pending?.id === id) { pending = null; state.question = null; const e = new Error('Nobody answered on the keys page for 30 minutes. Run the same command again.'); void ask.close(e); reject(e); } }, timeoutMs);
       timer.unref?.();
-      pending = { id, resolve: v => { clearTimeout(timer); if (label) state.saved.push(label); resolve(v); } };
+      pending = { id, resolve: v => { clearTimeout(timer); if (label && v) state.saved.push(label); resolve(v); } };
     });
   };
   /** The broker's how-to, shown as steps with a button to the broker's page. */
