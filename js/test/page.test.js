@@ -33,3 +33,26 @@ test('keys page: only this address and host get in, and an answer reaches the qu
   // The page never echoes an answer.
   assert.doesNotMatch((await raw(url + '/state')).body, /s3cret/);
 });
+
+test('keys page: nobody answering ends the wait, says so on the page, and stops the server', async () => {
+  const ask = pageAsk({ browser: () => {}, timeoutMs: 50 });
+  await assert.rejects(ask('API key: '), /30 minutes/);
+  const url = ask.address();
+  const s = JSON.parse((await raw(url + '/state')).body);
+  assert.equal(s.done, true);
+  assert.match(s.error, /Nobody answered/);
+  await new Promise(r => setTimeout(r, 4300));
+  await assert.rejects(raw(url + '/state'));
+});
+
+test('on a remote machine with no terminal, the bot kit explains what is missing instead of opening a page', async () => {
+  const { runBot } = await import('../src/bot.js');
+  const { mkdtempSync, copyFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join((await import('node:os')).tmpdir(), 'gl-remote-'));
+  for (const f of ['kraken.mjs', '_shared.mjs', '_token.mjs']) copyFileSync(new URL(`../../bots/${f}`, import.meta.url), join(dir, f));
+  const opened = [];
+  delete process.env.KRAKEN_API_KEY; delete process.env.KRAKEN_API_SECRET;
+  await assert.rejects(runBot(['check', join(dir, 'kraken.mjs')], { env: { CI: '1', XDG_CONFIG_HOME: dir }, out: () => {}, browser: u => opened.push(u) }), /Kraken needs a few settings first/);
+  assert.deepEqual(opened, []);
+});
