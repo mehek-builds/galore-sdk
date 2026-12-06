@@ -1,0 +1,24 @@
+{
+  "measured": "2026-12-06",
+  "note": "Same machine and the same harness as js/bench/hot.mjs, run before the lazy CLI import and the finite-JSON guard. Medians of 9 cold starts. Hot loops are per call after a warmup.",
+  "coldMs": {
+    "emptyNode": { "min": 16.28, "median": 17.22, "mean": 18.24, "max": 22.05 },
+    "version": { "min": 41.7, "median": 44.56, "mean": 44.42, "max": 46.83 },
+    "help": { "min": 41.26, "median": 41.96, "mean": 42.77, "max": 45.79 },
+    "badQty": { "min": 40.85, "median": 42.33, "mean": 42.57, "max": 45.77 }
+  },
+  "importMs": { "index": 0.943, "live": 3.823, "bot": 14.697, "binance": 0.993 },
+  "hotUs": {
+    "makeOrder": 0.168,
+    "makeRules": 0.197,
+    "sdkOverviewMock": 10.174,
+    "parseArgs": 0.325,
+    "origin": 0.326,
+    "settingsNeeded": 0.943,
+    "onStep": 0.509,
+    "exactRatio": 0.512,
+    "settleFill": 0.02,
+    "liveRequest": 4.027
+  },
+  "pythonUs": { "importMs": 36.058, "makeOrder": 0.618, "makeRules": 0.694 }
+}

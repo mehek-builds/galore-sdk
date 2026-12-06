@@ -1,6 +1,3 @@
-// galore bot: links a trading bot to the member's Galore account. The broker keys stay in this process.
-// Galore's servers ask this connector to read the account, build an order, check it, send it once, or look it up;
-// every rule check runs on Galore's side, against the limits the member approved.
 import { readFileSync, realpathSync, existsSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve, basename, dirname, join } from 'node:path';
@@ -29,7 +26,6 @@ export const SAMPLES_URL = 'https://github.com/mehek-builds/galore-sdk/tree/main
 const RAW = 'https://raw.githubusercontent.com/mehek-builds/galore-sdk/main/bots/';
 export const SAMPLE_FILES = ['binance', 'bitget', 'bybit', 'coinbase', 'hyperliquid', 'ibkr', 'kraken', 'mt5', 'oanda', 'okx', 'polymarket', 'robinhood-crypto', 'schwab', 'tastytrade', 'tradovate', 'webull'].map(n => `${n}.mjs`);
 
-/** First run: the named broker file isn't here yet, so save Galore's sample (and its two helpers) next to it. */
 async function fetchSample(path, { fetchImpl = fetch, out = () => {} } = {}) {
   const name = basename(path), folder = dirname(resolve(path));
   if (!SAMPLE_FILES.includes(name)) throw new CliError(`There is no ${name} in this folder. Ask your AI to write it from Galore's samples: ${SAMPLES_URL}`);
@@ -47,7 +43,6 @@ const brokerOf = path => basename(path).replace(/\.mjs$/, '');
 const notReady = (file, missing) => [GUIDES[brokerOf(file)] ? `${GUIDES[brokerOf(file)].name} needs a few settings first.` : `${basename(file)} needs these settings: ${missing.join(', ')}.`,
   guideText(brokerOf(file), missing) || `What each one is: ${SAMPLES_URL}`, `Run this in a terminal and it will ask for each one.`].join('\n');
 
-/** Every setting a module reads with env('NAME') and no default, so a first-timer sees the whole list at once. */
 export function settingsNeeded(text, environment = process.env) {
   const names = [...new Set([...text.matchAll(/\benv\(\s*'([A-Z][A-Z0-9_]*)'\s*\)/g)].map(m => m[1]))];
   return { names, missing: names.filter(n => !environment[n]) };
@@ -83,19 +78,21 @@ export async function checkKey(bot, out) {
   return access;
 }
 
-/** Runs one request from Galore against the bot. Results go back as JSON; errors go back as one short line. */
 async function answer(bot, req) {
   if (!METHODS.includes(req.method) || typeof bot[req.method] !== 'function') return { ok: false, error: `This bot has no ${req.method}().` };
   try {
     const value = await bot[req.method](...(Array.isArray(req.args) ? req.args : []));
-    return { ok: true, result: value === undefined ? null : JSON.parse(JSON.stringify(value)) };
+    if (value === undefined) return { ok: true, result: null };
+    const text = JSON.stringify(value, (key, item) => {
+      if (typeof item === 'number' && !Number.isFinite(item)) throw new Error(`The answer had a non-finite number${key ? ` (${key})` : ''}.`);
+      return item;
+    });
+    return { ok: true, result: JSON.parse(text) };
   } catch (e) { return { ok: false, error: short(e) }; }
 }
 
 export async function runBot(argv, { env = process.env, out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), fetchImpl = fetch, wait = sleep, signal, base, login = runLive, ask = 'auto', browser = openBrowser } = {}) {
   base = base || 'https://connect.trygalore.com';
-  // Keys are typed on a private page on this computer, so an AI app running this never has to ask for them in its chat.
-  // On a remote machine (SSH, CI) that page can't be opened: ask in the terminal there, or explain what is missing.
   const remote = Boolean(env.SSH_CONNECTION || env.SSH_TTY || env.CI);
   if (ask === 'auto') ask = !remote ? pageAsk({ browser, out }) : process.stdin.isTTY ? terminalAsk() : null;
   const [first, second] = argv;
@@ -104,12 +101,10 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
   const path = checkOnly ? second : first;
   if (!path) throw new CliError('Name your broker file, for example: galore bot ./schwab.mjs');
   if (!existsSync(resolve(path))) await fetchSample(path, { fetchImpl, out });
-  // Settings saved by an earlier setup fill in what the environment doesn't set; anything still missing is asked for.
   const broker = brokerOf(path);
   applySettings(broker, env);
   const { names, missing } = settingsNeeded(readFileSync(resolve(path), 'utf8'));
   const guide = GUIDES[broker], saved = savedSettings(broker, env).values ?? {};
-  // Setup again: a broker with a sign-in (Schwab, weekly) only signs in again when its keys are already saved.
   let signInOnly = redo && guide?.signIn && names.every(n => guide.settings[n]?.auto || saved[n]);
   let failed;
   try {
@@ -120,7 +115,6 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
       await guidedSetup({ broker, missing: todo, ask, out, browser, fetchImpl, env });
     }
   } catch (e) { failed = e; throw e; }
-  // The keys page says whether it worked, then goes away.
   finally { await ask?.close?.(failed); }
   const { bot, hash } = await loadBot(path, { fetchImpl, out, env });
   const access = await checkKey(bot, out);
@@ -154,8 +148,6 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
       if (r.status === 429) { await wait(Number(r.headers.get('retry-after') ?? 5) * 1000); continue; }
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
       backoff = 1000;
-      // Each request is answered once. A send is never retried here: Galore looks the order up by its id instead.
-      // Answered side by side, so a slow send never holds up a status read.
       for (const req of r.value.requests ?? []) {
         const at = session;
         const job = answer(bot, req).then(result => post('/v1/bot/reply', { session: at, id: req.id, ...result })).catch(() => {}).finally(() => working.delete(job));

@@ -1,0 +1,51 @@
+{
+  "coldMs": {
+    "emptyNode": {
+      "min": 15.82,
+      "median": 17.22,
+      "mean": 17.6,
+      "max": 19.7
+    },
+    "version": {
+      "min": 26.22,
+      "median": 27.4,
+      "mean": 27.35,
+      "max": 28.29
+    },
+    "help": {
+      "min": 42.75,
+      "median": 44.19,
+      "mean": 44.32,
+      "max": 47.01
+    },
+    "badQty": {
+      "min": 25.45,
+      "median": 27.36,
+      "mean": 27.37,
+      "max": 29.28
+    }
+  },
+  "importMs": {
+    "index": 0.8800559999999678,
+    "live": 3.8899569999998675,
+    "bot": 15.83331800000019,
+    "binance": 1.1354570000000876
+  },
+  "hotUs": {
+    "makeOrder": 0.338,
+    "makeRules": 0.545,
+    "sdkOverviewMock": 9.481,
+    "parseArgs": 0.248,
+    "origin": 0.3,
+    "settingsNeeded": 0.932,
+    "onStep": 0.529,
+    "exactRatio": 0.512,
+    "settleFill": 0.022,
+    "liveRequest": 3.75
+  },
+  "pythonUs": {
+    "importMs": 27.774,
+    "makeOrder": 0.752,
+    "makeRules": 1.452
+  }
+}

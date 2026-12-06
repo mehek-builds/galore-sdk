@@ -40,6 +40,8 @@
 // carries an order id, review stops the trade and never sends a second order.
 import { createPrivateKey, randomBytes, createSign } from 'node:crypto';
 import { makeRequest, env, requireToolkit, liveOnly } from './_shared.mjs';
+import { unitsOnStep } from './_decimal.mjs';
+export const onStep = (value, stepText, what) => unitsOnStep(value, stepText, what, 'Coinbase');
 
 const b64url = buf => Buffer.from(buf).toString('base64url');
 
@@ -82,17 +84,6 @@ const REFUSALS = new Set(['UNSUPPORTED_ORDER_CONFIGURATION', 'INVALID_SIDE', 'IN
   'INSUFFICIENT_FUND', 'INSUFFICIENT_FUNDS', 'ORDER_ENTRY_DISABLED', 'INELIGIBLE_PAIR', 'INVALID_LIMIT_PRICE_POST_ONLY', 'INVALID_LIMIT_PRICE',
   'UNTRADABLE_PRODUCT', 'GEOFENCING_RESTRICTION', 'LIMIT_PRICE_TOO_FAR_FROM_MARKET', 'LIMIT_ORDER_PRICE_EXCEEDS_PRICE_BAND_ON_BUY',
   'LIMIT_ORDER_PRICE_EXCEEDS_PRICE_BAND_ON_SELL', 'PRODUCT_TRADING_HALTED', 'TRADING_DISABLED']);
-/** Decimal places of a step as written (0.5 has one, 0.00005 has five), not a rounded log. */
-const placesOf = text => (DECIMAL.test(String(text)) ? (String(text).split('.')[1] ?? '').replace(/0+$/, '').length : NaN);
-/** A number as an exact decimal string on the step, or a refusal naming the step. */
-export function onStep(value, stepText, what) {
-  const places = placesOf(stepText), step = Number(stepText);
-  if (!Number.isFinite(places) || !(step > 0)) throw new Error(`Coinbase didn't give a usable step for the ${what}. No order was sent.`);
-  const units = Math.round(value / step);
-  if (!Number.isSafeInteger(units) || units <= 0 || Math.abs(value / step - units) > 1e-7) throw new Error(`The ${what} ${value} isn't in Coinbase's steps of ${stepText}. No order was sent.`);
-  const digits = (BigInt(units) * BigInt(Math.round(step * 10 ** places))).toString().padStart(places + 1, '0');
-  return places ? `${digits.slice(0, -places)}.${digits.slice(-places)}` : digits;
-}
 const uuidOf = hex => hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 
 /** Coinbase's answer as an object, or a thrown error. */
