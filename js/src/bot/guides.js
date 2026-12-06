@@ -4,7 +4,7 @@ import { schwabSignIn, SCHWAB_CALLBACK } from './schwab-signin.js';
 
 const s = (label, where, secret = false) => ({ label, where, secret });
 // `auto` settings come from the guide's sign-in; on `setup` only the sign-in runs again when the rest is saved.
-const NO_WITHDRAW = 'Turn trading on. Leave withdrawals off.';
+const NO_WITHDRAW = 'Leave withdrawals off.';
 
 export const GUIDES = {
   schwab: {
@@ -36,7 +36,7 @@ export const GUIDES = {
   coinbase: {
     name: 'Coinbase', where: 'https://portal.cdp.coinbase.com/api-keys/secret',
     steps: ['Sign in with your Coinbase login.', 'Click Create API key and give it a nickname.', 'Under API restrictions, turn on View and Trade. Leave Transfer off.',
-      'Under Advanced Settings, choose ECDSA.', 'Click Create API key and enter your 2FA code.', 'Copy the key name and private key from the window.'],
+      'Under Advanced Settings, choose ECDSA (not Ed25519).', 'Click Create API key and enter your 2FA code.', 'Copy the key name and private key from the window.'],
     settings: { COINBASE_KEY_NAME: s('Key name', 'Starts with organizations/ and is shown in the window.'),
       COINBASE_PRIVATE_KEY: { ...s('Private key', 'Starts with -----BEGIN EC PRIVATE KEY-----. Paste all of it.', true), multiline: true } },
   },
@@ -72,14 +72,14 @@ export const GUIDES = {
   },
   'robinhood-crypto': {
     name: 'Robinhood Crypto', where: 'https://robinhood.com/us/en/support/articles/crypto-api/',
-    steps: ['Make a key pair with the script in Robinhood\'s crypto API docs.', 'Sign in to Robinhood on a computer browser.', 'Open your crypto account settings and click Add key.',
+    steps: ['Run the short script in Robinhood\'s crypto API help page. It makes a public key and a private key.', 'Sign in to Robinhood on a computer browser.', 'Open your crypto account settings and click Add key.',
       'Paste your public key and choose read and trading.', 'Save, then copy the API key Robinhood shows.'],
     note: 'US Robinhood Crypto customers only.',
     settings: { ROBINHOOD_API_KEY: s('API key', 'Shown after you save the key in Robinhood.'), ROBINHOOD_PRIVATE_KEY: s('Private key', 'The private half from the script. Robinhood never sees it.', true) },
   },
   tastytrade: {
     name: 'tastytrade', where: 'https://my.tastytrade.com',
-    steps: ['Go to Manage, My Profile, API, then OAuth Applications.', 'Click + New OAuth client.', 'Set the Redirect URI to https://localhost.',
+    steps: ['Go to Manage, My Profile, API, then OAuth Applications.', 'Click + New OAuth client.', 'Set the Redirect URI (where you return after signing in) to https://localhost.',
       'Tick read, trade and openid.', 'Copy the Client Secret, then click Finish Setup.', 'Click Manage, then Create Grant, and copy the refresh token.'],
     settings: { TASTYTRADE_CLIENT_SECRET: s('Client Secret', 'Shown once while you create the app.', true),
       TASTYTRADE_REFRESH_TOKEN: s('Refresh token', 'Shown after Create Grant.', true), TASTYTRADE_ACCOUNT: s('Account number', 'Your tastytrade account number.') },
@@ -101,8 +101,8 @@ export const GUIDES = {
   oanda: {
     name: 'OANDA', where: 'https://www.oanda.com',
     steps: ['Go to My Account, My Services, then Manage API Access.', 'Accept the license if asked, then click Generate.', 'Copy the token now. OANDA keeps no copy.',
-      'Click Accounts, open your account, and copy the v20 Account Number.'],
-    settings: { OANDA_TOKEN: s('Token', 'The token from Manage API Access.', true), OANDA_ACCOUNT_ID: s('v20 Account Number', 'Looks like 001-001-1234567-001.') },
+      'Click Accounts and copy your account number. It looks like 001-001-1234567-001.'],
+    settings: { OANDA_TOKEN: s('Token', 'The token from Manage API Access.', true), OANDA_ACCOUNT_ID: s('Account number', 'Looks like 001-001-1234567-001, on the Accounts page.') },
   },
   polymarket: {
     name: 'Polymarket', where: 'https://polymarket.com',
@@ -122,9 +122,9 @@ export const GUIDES = {
   mt5: {
     name: 'MetaTrader 5', where: 'https://www.metatrader5.com',
     steps: ['Open MetaTrader 5 and sign in to your broker.', 'Your login number is at the top of the window, or under Navigator, Accounts.',
-      'Start mt5_bridge.py beside the terminal (see the bots folder).'],
+      'Start mt5_bridge.py on the same computer (it is in the bots folder).'],
     settings: { GATE_MT5_ACCOUNT: s('Login number', 'At the top of the MetaTrader 5 window.'),
-      GATE_MT5_BRIDGE_TOKEN: s('Bridge token (32+ characters)', 'Any long password you choose. Start mt5_bridge.py with the same GATE_MT5_BRIDGE_TOKEN.', true) },
+      GATE_MT5_BRIDGE_TOKEN: s('Bridge token (32+ characters)', 'Make up a long password. Start mt5_bridge.py with the same password as GATE_MT5_BRIDGE_TOKEN.', true) },
   },
 };
 GUIDES.ninjatrader = GUIDES.tradovate;
