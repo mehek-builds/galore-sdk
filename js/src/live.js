@@ -6,7 +6,7 @@ import { homedir, platform } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 
-const VERSION = '0.2.2';
+const VERSION = '0.3.0';
 export const DEFAULT_ORIGIN = 'https://connect.trygalore.com';
 export const LIVE_COMMANDS = ['login', 'logout', 'whoami', 'tools', 'call', 'openapi'];
 export const LIVE_HELP = `Live API (your Galore account, connect.trygalore.com):
@@ -50,7 +50,7 @@ export function origin(value) {
 export const credentialsPath = (env = process.env) => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'galore', 'credentials.json');
 
 function readSaved(env) { try { return JSON.parse(readFileSync(credentialsPath(env), 'utf8')); } catch { return undefined; } }
-function apiKey(env, base) {
+export function apiKey(env, base) {
   if (env.GALORE_API_KEY) {
     // A stray GALORE_URL must never receive a key that can place trades.
     const allowed = env.GALORE_KEY_ORIGIN ? origin(env.GALORE_KEY_ORIGIN) : DEFAULT_ORIGIN;
@@ -62,7 +62,7 @@ function apiKey(env, base) {
   throw new CliError(`No key for ${base}. Run: galore login`);
 }
 
-async function request(base, path, { method = 'GET', body, key, fetchImpl = fetch } = {}) {
+export async function request(base, path, { method = 'GET', body, key, fetchImpl = fetch } = {}) {
   const res = await fetchImpl(base + path, { method, headers: { accept: 'application/json', 'user-agent': `galore-sdk-cli/${VERSION}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await res.text();
   let value; try { value = text ? JSON.parse(text) : null; } catch { throw new CliError(`${base}${path} did not answer with JSON (HTTP ${res.status}). Check the URL or your network.`); }

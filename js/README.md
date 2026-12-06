@@ -57,6 +57,15 @@ Errors throw `GaloreError` with `.status`, `.code` and `.field` (the bad input).
 
 Rule fields (live `permissions` shape): `connectionId`, `agents`, `instruments`, `sides`, `timeInForce`, `maxQuantity`, `maxOrderUsd`, `maxDailySubmittedUsd`, `maxOrdersPerDay`, `maxSnapshotAgeMs`, `expiresAt` (ms), `disclosure`; optional `confirmAboveUsd`, `maxPositionUsd`. Live-only fields that need brokerage data are accepted and listed in `notChecked`. Optional `context`: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`.
 
+## Your own trading bot
+
+Your bot keeps its broker keys; Galore checks each trade first. Copy your broker's sample from [bots/](https://github.com/mehek-builds/galore-sdk/tree/main/bots), then:
+
+```bash
+npx galore-sdk bot check ./schwab.mjs   # can the key trade? nothing is sent
+npx galore-sdk bot ./schwab.mjs         # link it; keep the window open
+```
+
 ## Real trades
 
 Add `https://connect.trygalore.com/mcp` to your AI as an MCP connector and sign in with a Galore account ($19 a month, Night Stop included). The person approves the rules in their own browser; the same rules and order objects work there (`galore_connection` for the real `connectionId`, `draft_existing_permissions` with the rules as `permissions`, then `submit_existing_order`).

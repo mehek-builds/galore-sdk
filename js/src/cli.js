@@ -3,7 +3,8 @@
 // or use your own Galore account through the live API (galore login, then tools and call).
 import { readFile } from 'node:fs/promises';
 import { Galore, GaloreError, makeOrder } from './index.js';
-import { run as runLive, CliError, LIVE_COMMANDS, LIVE_HELP } from './live.js';
+import { run as runLive, CliError, LIVE_COMMANDS, LIVE_HELP, origin } from './live.js';
+import { runBot, BOT_HELP } from './bot.js';
 
 const HELP = `Galore (trygalore.com): check every AI trade against a person's rules before it reaches the brokerage.
 
@@ -13,6 +14,8 @@ Practice API (no key, nothing saved):
   Practice exit codes: 0 allowed, 1 not allowed, 2 bad input.
 
 ${LIVE_HELP}
+
+${BOT_HELP}
 
 galore and galore-sdk are the same command. Docs: https://trygalore.com/developers/sandbox`;
 
@@ -34,6 +37,12 @@ async function main() {
   if (argv[0] === '--version' || argv[0] === '-v') { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); return 0; }
   // The command is the first word that is not an option or an option's value, so `galore --json tools` works too.
   const first = argv.find((a, i) => !a.startsWith('-') && !['--url', '--label'].includes(argv[i - 1]));
+  if (argv[0] === 'bot') {
+    const stop = new AbortController();
+    process.once('SIGINT', () => { console.error('Stopping. Your bot is unlinked until you run this again.'); stop.abort(); setTimeout(() => process.exit(0), 2000).unref(); });
+    try { return await runBot(argv.slice(1), { signal: stop.signal, base: process.env.GALORE_URL ? origin(process.env.GALORE_URL) : undefined }); }
+    catch (error) { console.error(`galore: ${error.message}`); return error instanceof CliError ? error.code : 1; }
+  }
   if (LIVE_COMMANDS.includes(first)) {
     try { return await runLive(argv); }
     catch (error) { console.error(`galore: ${error.message}`); return error instanceof CliError ? error.code : 1; }
