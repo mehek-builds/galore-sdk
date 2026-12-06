@@ -14,7 +14,9 @@ export function savedSettings(broker, env = process.env) { try { return JSON.par
 export function applySettings(broker, env = process.env, target = process.env) {
   const saved = savedSettings(broker, env);
   // Saved answers win: an old `export` from earlier instructions must not shadow what setup just saved.
-  for (const [k, v] of Object.entries(saved.values ?? {})) if (typeof v === 'string' && v) target[k] = v;
+  const shortLived = new Set(Object.entries(GUIDES[broker]?.settings ?? {}).filter(([, d]) => d.shortLived).map(([k]) => k));
+  // Except short-lived tokens, which people refresh with a new export.
+  for (const [k, v] of Object.entries(saved.values ?? {})) if (typeof v === 'string' && v && !(shortLived.has(k) && target[k])) target[k] = v;
   return saved;
 }
 
@@ -42,11 +44,16 @@ export function terminalAsk(input = process.stdin, output = process.stdout) {
       return;
     }
     output.write(question + (multiline ? '(paste it, then press Enter) ' : '') + '(hidden) ');
-    let value = '';
+    let value = '', prev = '', escape = false;
     input.setRawMode(true); input.resume(); input.setEncoding('utf8');
     const done = (err) => { input.setRawMode(false); input.pause(); input.off('data', onData); output.write('\n'); err ? reject(err) : resolve(value.trim()); };
     const onData = chunk => {
       for (const ch of chunk) {
+        const last = prev; prev = ch;
+        // Arrow keys and other escape sequences are not part of the answer.
+        if (escape) { if (/[A-Za-z~]/.test(ch)) escape = false; continue; }
+        if (ch === '\u001b') { escape = true; continue; }
+        if (ch === '\n' && last === '\r') continue;   // a Windows line break is one break
         if (ch === '\u0003') return done(new Error('Stopped.'));
         if (ch === '\r' || ch === '\n') {
           if (multiline && /-----BEGIN/.test(value) && !/-----END[^\n]*-----/.test(value)) { value += '\n'; continue; }

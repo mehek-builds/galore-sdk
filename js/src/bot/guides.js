@@ -89,7 +89,7 @@ export const GUIDES = {
     steps: ['You need a live account with more than $1,000.', 'Open Application Settings, then Add-Ons, and buy API Access.', 'Open the API Access tab and click Generate API Key.',
       'Sign the agreement, choose trading and read, and Generate.', 'Copy the key details now. They show once.', 'Get an access token with them, as shown at api.tradovate.com.'],
     note: 'API Access is a paid monthly add-on. Access tokens last about 80 minutes.',
-    settings: { TRADOVATE_ACCESS_TOKEN: s('Access token', 'Made from your API key details.', true), TRADOVATE_ACCOUNT_ID: s('Account ID', 'Your numeric Tradovate account ID.') },
+    settings: { TRADOVATE_ACCESS_TOKEN: { ...s('Access token', 'Made from your API key details. It lasts about 80 minutes.', true), shortLived: true }, TRADOVATE_ACCOUNT_ID: s('Account ID', 'Your numeric Tradovate account ID.') },
   },
   ibkr: {
     name: 'Interactive Brokers', where: 'https://www.interactivebrokers.com/campus/trading-lessons/launching-and-authenticating-the-gateway/',

@@ -105,7 +105,8 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
   const { names, missing } = settingsNeeded(readFileSync(resolve(path), 'utf8'));
   const guide = GUIDES[broker], saved = savedSettings(broker, env).values ?? {};
   // Setup again: a broker with a sign-in (Schwab, weekly) only signs in again when its keys are already saved.
-  const signInOnly = redo && guide?.signIn && names.every(n => guide.settings[n]?.auto || saved[n]);
+  let signInOnly = redo && guide?.signIn && names.every(n => guide.settings[n]?.auto || saved[n]);
+  if (signInOnly && ask && /^n/i.test(await ask(`Keep your saved ${guide.name} keys? (Enter for yes, n to enter new ones) `))) signInOnly = false;
   const todo = signInOnly ? names.filter(n => guide.settings[n]?.auto) : redo ? names : missing;
   if (todo.length) {
     if (!ask || !guide) throw new CliError(notReady(resolve(path), todo));
