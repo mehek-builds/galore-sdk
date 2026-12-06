@@ -4,19 +4,64 @@
   "description": "Galore AI trading guardrails API for JavaScript (trygalore.com): check every AI agent trade against a person's rules before it reaches the brokerage. Hosted practice API with no key, and a galore CLI for your live account (galore login, tools, call).",
   "type": "module",
   "main": "./src/index.js",
-  "types": "./src/index.d.ts",
+  "types": "./src/galore.d.ts",
   "exports": {
-    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" }
+    ".": {
+      "types": "./src/galore.d.ts",
+      "default": "./src/index.js"
+    }
   },
-  "bin": { "galore-sdk": "./src/cli.js", "galore": "./src/cli.js" },
-  "files": ["src", "README.md", "LICENSE"],
-  "engines": { "node": ">=18" },
-  "scripts": { "test": "node --test test/*.test.js" },
-  "keywords": ["galore", "trygalore", "cli", "ai-trading", "trading-agent", "pre-trade-check", "risk-rules", "mcp", "brokerage", "guardrails", "ai trading guardrails", "trading guardrails api", "agent trading guardrails", "trading bot", "alpaca", "kill switch", "audit log", "galore sdk"],
+  "bin": {
+    "galore-sdk": "./src/cli.js",
+    "galore": "./src/cli.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src"
+  },
+  "keywords": [
+    "galore",
+    "trygalore",
+    "cli",
+    "ai-trading",
+    "trading-agent",
+    "pre-trade-check",
+    "risk-rules",
+    "mcp",
+    "brokerage",
+    "guardrails",
+    "ai trading guardrails",
+    "trading guardrails api",
+    "agent trading guardrails",
+    "trading bot",
+    "alpaca",
+    "kill switch",
+    "audit log",
+    "galore sdk"
+  ],
   "homepage": "https://trygalore.com/sdk",
-  "repository": { "type": "git", "url": "git+https://github.com/mehek-builds/galore-sdk.git", "directory": "js" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mehek-builds/galore-sdk.git",
+    "directory": "js"
+  },
   "bugs": "https://github.com/mehek-builds/galore-sdk/issues",
   "license": "MIT",
   "author": "Galore <mehekbuilds@gmail.com>",
-  "devDependencies": { "fast-check": "^4.5.3" }
+  "devDependencies": {
+    "@types/node": "^22.19.1",
+    "eslint": "^9.39.1",
+    "fast-check": "^4.5.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.0"
+  }
 }

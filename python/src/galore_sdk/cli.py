@@ -6,11 +6,12 @@ import argparse
 import json
 import sys
 import math
+from typing import Optional
 
 from .client import Galore, GaloreError, make_order
 
 
-def main(argv=None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="galore", description="Galore (trygalore.com): check an AI trade against a person's rules. Practice API, no key.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("example", help="print example rules and an order as JSON")

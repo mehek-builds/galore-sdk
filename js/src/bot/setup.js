@@ -8,10 +8,18 @@ import { createInterface } from 'node:readline';
 import { GUIDES } from './guides.js';
 import { LOGOS } from './logos.js';
 
-export const settingsFile = (broker, env = process.env) => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'galore', 'bots', `${broker}.json`);
+/** @param {string} broker @param {NodeJS.ProcessEnv} [env] */
+export const settingsFile = (broker, env = process.env) => join(env['XDG_CONFIG_HOME'] || join(homedir(), '.config'), 'galore', 'bots', `${broker}.json`);
+/** @param {string} broker @param {NodeJS.ProcessEnv} [env] @returns {{ values?: Record<string, string> }} */
 export function savedSettings(broker, env = process.env) { try { return JSON.parse(readFileSync(settingsFile(broker, env), 'utf8')); } catch { return {}; } }
 
+/** @param {import('./guides.js').Setting | undefined} setting @returns {setting is import('./guides.js').AskedSetting} */
+function isAsked(setting) {
+  return !!setting && !('auto' in setting && setting.auto);
+}
+
 /** Saved settings fill in the environment and replace stale values in it. */
+/** @param {string} broker @param {NodeJS.ProcessEnv} [env] @param {NodeJS.ProcessEnv} [target] */
 export function applySettings(broker, env = process.env, target = process.env) {
   const saved = savedSettings(broker, env);
   // Saved answers win: an old `export` from earlier instructions must not shadow what setup just saved.
@@ -21,6 +29,7 @@ export function applySettings(broker, env = process.env, target = process.env) {
   return saved;
 }
 
+/** @param {string} broker @param {NodeJS.ProcessEnv} env @param {Record<string, string>} values */
 function save(broker, env, values) {
   const file = settingsFile(broker, env), prior = savedSettings(broker, env);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -35,19 +44,24 @@ function save(broker, env, values) {
  * Terminal questions. Secrets are read in raw mode and never drawn, so a backspace can't redraw them. `multiline`
  * keeps reading pasted lines until a line with -----END, for keys that come as a PEM block.
  */
+/** @param {NodeJS.ReadStream} [input] @param {NodeJS.WriteStream} [output] */
 export function terminalAsk(input = process.stdin, output = process.stdout) {
-  return (question, secret = false, multiline = false) => new Promise((resolve, reject) => {
+  return (/** @type {string} */ question, secret = false, multiline = false) => new Promise((resolve, reject) => {
     if (!secret || !input.isTTY || typeof input.setRawMode !== 'function') {
-      const rl = createInterface({ input, output, terminal: true }), lines = [];
+      const rl = createInterface({ input, output, terminal: true });
+      /** @type {string[]} */
+      const lines = [];
       if (!multiline) return rl.question(question, a => { rl.close(); resolve(a.trim()); });
       output.write(question);
-      rl.on('line', l => { lines.push(l); if (/-----END/.test(l) || (lines.length === 1 && !/-----BEGIN/.test(l))) { rl.close(); resolve(lines.join('\n').trim()); } });
+      rl.on('line', (/** @type {string} */ l) => { lines.push(l); if (/-----END/.test(l) || (lines.length === 1 && !/-----BEGIN/.test(l))) { rl.close(); resolve(lines.join('\n').trim()); } });
       return;
     }
     output.write(question + (multiline ? '(paste it, then press Enter) ' : '') + '(hidden) ');
     let value = '', prev = '', escape = false;
     input.setRawMode(true); input.resume(); input.setEncoding('utf8');
+    /** @param {Error} [err] */
     const done = (err) => { input.setRawMode(false); input.pause(); input.off('data', onData); output.write('\n'); err ? reject(err) : resolve(value.trim()); };
+    /** @param {string} chunk */
     const onData = chunk => {
       for (const ch of chunk) {
         const last = prev; prev = ch;
@@ -69,24 +83,30 @@ export function terminalAsk(input = process.stdin, output = process.stdout) {
 }
 
 /** The where-to-find-it text, for when nobody can answer questions (no terminal). */
+/** @param {string} broker @param {string[]} missing */
 export function guideText(broker, missing) {
   const g = GUIDES[broker];
   if (!g) return '';
   return [`How to get your ${g.name} settings (${g.where}):`, ...g.steps.map((s, i) => `  ${i + 1}. ${s}`),
-    ...missing.filter(n => g.settings[n] && !g.settings[n].auto).map(n => `  ${g.settings[n].label}: ${g.settings[n].where}`), ...(g.note ? [`Note: ${g.note}`] : [])].join('\n');
+    ...missing.filter(n => isAsked(g.settings[n])).map(n => { const setting = g.settings[n]; return isAsked(setting) ? `  ${setting.label}: ${setting.where}` : ''; }), ...(g.note ? [`Note: ${g.note}`] : [])].join('\n');
 }
 
 /**
  * Walks the person through every missing setting: the steps first, then one question per setting with a line on
  * where it is. Settings a guide marks as `auto` are fetched by the guide's sign-in instead of asked for.
  */
+/**
+ * @param {{ broker: string, missing: string[], ask: import('./guides.js').Ask, out: (line: string) => void, browser?: (url: string) => void, fetchImpl?: typeof fetch, env?: NodeJS.ProcessEnv }} options
+ */
 export async function guidedSetup({ broker, missing, ask, out, browser, fetchImpl = fetch, env = process.env }) {
   const g = GUIDES[broker];
   if (!g) throw new Error(`No guide for ${broker}.`);
-  const asked = missing.filter(n => g.settings[n] && !g.settings[n].auto);
+  const asked = missing.filter(n => isAsked(g.settings[n]));
   // The keys page shows the how-to as its own steps; sign-in messages go on the page and to the output.
   ask.guide?.({ name: g.name, where: g.where, steps: g.steps, note: g.note ?? '', logo: LOGOS[broker] ?? '' });
-  const both = ask.show ? s => { out(s); ask.show(s); } : out;
+  const show = ask.show;
+  /** @type {(line: string) => void} */
+  const both = show ? s => { out(s); show(s); } : out;
   if (asked.length) {
     out(`\nLet's set up ${g.name}. Your answers stay on this computer.\n`);
     out(`Open ${g.where}`);
@@ -94,16 +114,23 @@ export async function guidedSetup({ broker, missing, ask, out, browser, fetchImp
     if (g.note) out(`Note: ${g.note}`);
     out('');
   } else both(`Signing in to ${g.name} again. Your keys are already saved.`);
+  /** @type {Record<string, string>} */
   const values = {};
   for (const [i, name] of asked.entries()) {
     const s = g.settings[name];
+    if (!isAsked(s)) continue;
     out(s.where);
     let v = '';
     while (!v) v = await ask(`${s.label}: `, Boolean(s.secret), Boolean(s.multiline), { hint: s.where, n: i + 1, total: asked.length, label: s.label });
     values[name] = v;
     process.env[name] = v;
   }
-  if (g.signIn) Object.assign(values, await g.signIn({ values: { ...savedSettings(broker, env).values, ...values }, ask, out: both, browser, fetchImpl, missing }));
+  if (g.signIn) {
+    /** @type {{ values: Record<string, string | undefined>, ask: import('./guides.js').Ask, out: (line: string) => void, fetchImpl: typeof fetch, missing: string[], browser?: (url: string) => void }} */
+    const signInArgs = { values: { ...savedSettings(broker, env).values, ...values }, ask, out: both, fetchImpl, missing };
+    if (browser) signInArgs.browser = browser;
+    Object.assign(values, await g.signIn(signInArgs));
+  }
   for (const [k, v] of Object.entries(values)) process.env[k] = v;
   const file = save(broker, env, values);
   out(`\nSaved to ${file} (only you can read it).`);
