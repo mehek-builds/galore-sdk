@@ -1,16 +1,10 @@
-// Decimal helpers shared by the spot samples. The venue name stays in the refusal so the text is unchanged.
 const DECIMAL = /^\d+(\.\d+)?$/;
 
-/** Stablecoins a member may choose to count as dollars. */
 export const STABLECOINS = ['USDT', 'USDC'];
 
 /** Decimal places of a step as the venue writes it (0.00100000 has three), never a rounded log. */
 export const placesOf = text => (DECIMAL.test(String(text)) ? (String(text).split('.')[1] ?? '').replace(/0+$/, '').length : NaN);
 
-/**
- * Two amounts match to one part in a billion, with a floor of 1e-9 so prices below 1 still survive float noise.
- * That floor also treats a zero fill as complete when the order size is at most 1e-9. See proofs/invariants.py.
- */
 export const amountsClose = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
 
 /** A number as the exact decimal string a venue takes, only if it is a whole number of steps. */
@@ -23,7 +17,6 @@ export function onStep(value, step, what, venue) {
   return text;
 }
 
-/** A number as an exact decimal string on the step. A value more than 1e-7 of a step away is refused, not rounded into an order. */
 export function unitsOnStep(value, stepText, what, venue) {
   const places = placesOf(stepText), step = Number(stepText);
   if (!Number.isFinite(places) || !(step > 0)) throw new Error(`${venue} didn't give a usable step for the ${what}. No order was sent.`);
@@ -43,11 +36,6 @@ export function exactRatio(a, b, places) {
   return Number(places ? `${q.slice(0, q.length - places)}.${q.slice(q.length - places)}` : q);
 }
 
-/**
- * Galore compares fills exactly. A fill equal to the order's size (to one part in a billion) is reported as that size,
- * and an average a rounding hair past the limit (one part in a billion) is reported as the limit. A real breach is left
- * as it is, so Galore flags it.
- */
 export function settleFill(intent, done, average) {
   const filledQuantity = amountsClose(done, intent.quantity) ? intent.quantity : done;
   if (average === null || !Number.isFinite(average)) return { filledQuantity, averageFillPrice: null };
@@ -55,7 +43,6 @@ export function settleFill(intent, done, average) {
   return { filledQuantity, averageFillPrice: over > 0 && over <= 1e-9 * intent.limitPrice ? intent.limitPrice : average };
 }
 
-/** The stablecoins the member chose to count as dollars, from a comma-separated setting. */
 export function dollarQuotesFrom(value, name) {
   const list = (value ?? '').split(',').map(s => s.trim()).filter(Boolean);
   for (const coin of list) if (!STABLECOINS.includes(coin)) throw new Error(`${name} takes ${STABLECOINS.join(' or ')}, not ${coin}.`);

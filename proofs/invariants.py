@@ -1,10 +1,3 @@
-"""Exhaustive checks of the safety claims this repository can actually decide.
-
-There is no local rule engine: the practice check is an HTTP call, and a linked bot
-submits when the configured origin asks. The claims below are either proved over a
-finite domain or witnessed by a concrete counterexample. Exit 0 means every row ran.
-"""
-
 from __future__ import annotations
 
 import json

@@ -1,7 +1,3 @@
-// Galore SDK (trygalore.com): check every AI trade against a person's rules before it reaches the brokerage.
-// Talks to the hosted practice API (no key, no account, nothing saved). Real trades use the live MCP connector at
-// https://connect.trygalore.com/mcp with the same rule and order fields.
-
 export const DEFAULT_BASE_URL = 'https://trygalore.com/api/sandbox';
 export const LIVE_MCP_URL = 'https://connect.trygalore.com/mcp';
 export const SITE_MCP_URL = 'https://trygalore.com/mcp';

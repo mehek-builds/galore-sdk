@@ -1,6 +1,3 @@
-// Reproducible timings for the local hot paths. No network.
-//   node js/bench/hot.mjs
-// Cold-start medians move a few milliseconds between runs. Compare with js/bench/before.json.
 import { performance } from 'node:perf_hooks';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';

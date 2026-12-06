@@ -1,12 +1,8 @@
 #!/usr/bin/env node
-// galore-sdk CLI: check a trade against a person's rules with Galore's hosted practice API (no key),
-// or use your own Galore account through the live API (galore login, then tools and call).
 import { readFile } from 'node:fs/promises';
 import { Galore, GaloreError, makeOrder } from './index.js';
 import { run as runLive, CliError, LIVE_COMMANDS, LIVE_HELP, origin } from './live.js';
 
-// The bot kit pulls in the keys page, the guides and every broker probe. Commands that never link a bot
-// do not load it. The help text is the only reason they used to.
 let helpTextPromise;
 function helpText() {
   helpTextPromise ??= import('./bot.js').then(({ BOT_HELP }) => `Galore (trygalore.com): check every AI trade against a person's rules before it reaches the brokerage.
@@ -40,7 +36,6 @@ function parse(argv) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === '--version' || argv[0] === '-v') { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); return 0; }
-  // The command is the first word that is not an option or an option's value, so `galore --json tools` works too.
   const first = argv.find((a, i) => !a.startsWith('-') && !['--url', '--label'].includes(argv[i - 1]));
   if (argv[0] === 'bot') {
     const { runBot } = await import('./bot.js');
