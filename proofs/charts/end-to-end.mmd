@@ -1,0 +1,50 @@
+---
+title: "A trade from the agent to the brokerage"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks a rule
+    lg1: On the path
+    lg2: Breaks NoSendAfterAck or NoSendOnSkew or OneOrder or RulesInForce
+    lg3: Path to the NoSendAfterAck or NoSendOnSkew or OneOrder or RulesInForce bug
+  }
+  class lg0 orange
+  class lg1 teal
+  class lg2 breaks
+  class lg3 bugPath
+  s0: Proposed
+  s1: Sending
+  s2: Order at the brokerage
+  s3: Sent after the key was revoked
+  s4: Sent on a mismatched contract
+  s5: Sent against the rules
+  s6: A second order sent
+  [*] --> s0
+  s0 --> s0: a bot links or the API contract does not match or the approved rules change or Galore asks for the order
+  s0 --> s1: the broker link starts the send
+  s1 --> s2: the brokerage receives the order
+  s1 --> s1: the key revocation arrives
+  s2 --> s2: Galore asks for the order or the broker link starts the send
+  s1 --> s3: the brokerage receives the order
+  s1 --> s4: the brokerage receives the order
+  s1 --> s5: the brokerage receives the order
+  s2 --> s6: the brokerage receives the order
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 teal
+  class s0 bugPath
+  class s1 teal
+  class s1 bugPath
+  class s2 teal
+  class s2 bugPath
+  class s3 orange
+  class s3 breaks
+  class s3 bugPath
+  class s4 orange
+  class s4 breaks
+  class s4 bugPath
+  class s5 orange
+  class s5 breaks
+  class s5 bugPath
+  class s6 orange
+  class s6 breaks
+  class s6 bugPath
