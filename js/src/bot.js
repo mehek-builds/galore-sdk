@@ -2,7 +2,7 @@
 // Galore's servers ask this connector to read the account, build an order, check it, send it once, or look it up;
 // every rule check runs on Galore's side, against the limits the member approved.
 import { readFileSync, realpathSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { probeBrokerSetup } from './bot/broker-probes.js';
@@ -67,7 +67,7 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
   let key;
   try { key = apiKey(env, base); } catch { err('First, approve this computer in your browser.'); await login(['login', '--label', `${bot.venue} bot`, '--url', base], { env, err, out: () => {} }); key = apiKey(env, base); }
   const info = { venue: String(bot.venue), accountId: String(bot.accountId), environment: bot.environment === 'live' ? 'live' : 'paper', binding: String(bot.binding ?? bot.id ?? bot.venue).slice(0, 200), moduleHash: hash,
-    ...(bot.capabilities ? { capabilities: bot.capabilities } : {}), approvalOrigins: [...(bot.approvalOrigins ?? [])], methods: METHODS.filter(m => typeof bot[m] === 'function') };
+    ...(bot.capabilities ? { capabilities: bot.capabilities } : {}), approvalOrigins: [...(bot.approvalOrigins ?? [])], methods: METHODS.filter(m => typeof bot[m] === 'function'), instance: randomUUID() };
   const post = (path, body) => request(base, path, { method: 'POST', body, key, fetchImpl });
 
   let session, backoff = 1000, announced = false, waiting = false;
