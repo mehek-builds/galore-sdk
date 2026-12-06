@@ -10,7 +10,7 @@ The SDK talks to Galore's **hosted practice API**: no key, no account, nothing s
 | --- | --- | --- |
 | Python | `pip install galore-sdk` | [python/](python/) |
 | JavaScript / TypeScript | `npm install galore-sdk` | [js/](js/) |
-| CLI | `npx galore-sdk check ...` (practice), `npx galore-sdk login`, `tools`, `call` (live account) | [js/src/cli.js](js/src/cli.js), [js/src/live.js](js/src/live.js) |
+| CLI | `npx galore-sdk check ...` (practice), `npx galore-sdk login`, `tools`, `call`, `bot` (live account) | [js/src/cli.js](js/src/cli.js), [js/src/live.js](js/src/live.js) |
 | Agent skill | `npx skills add mehek-builds/galore-sdk` | [skills/galore/SKILL.md](skills/galore/SKILL.md) |
 
 ## Quick start (no key)
@@ -39,6 +39,14 @@ console.log((await galore.check(agent, rules, order)).decision);
 ## Real trades
 
 Add `https://connect.trygalore.com/mcp` to your AI as an MCP connector and sign in with a Galore account. The person approves the rules once, in their own browser. Every trade is then checked before it reaches the brokerage.
+
+## Your own trading bot
+
+Your bot keeps its broker keys; Galore checks each trade first. Samples for Schwab, Webull, Kraken, Coinbase and more: [bots/](bots/).
+
+```bash
+npx galore-sdk bot ./schwab.mjs
+```
 
 ## Pricing
 
