@@ -229,9 +229,9 @@ export function tastytradeTrading({ request, accountNumber, mode = 'paper', now 
      * Places the order once. Only tastytrade's documented pre-trade refusal (422 preflight_check_failure) means nothing
      * was placed; any other answer is unknown, and Galore finds the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       const intent = inspect(payload);
-      const r = await request('POST', `${acct}/orders`, { body: payload });
+      const r = await request('POST', `${acct}/orders`, { signal: gate?.signal, body: payload });
       const order = obj(obj(obj(r.body).data).order);
       if (r.status === 201 && order.id !== undefined && order['external-identifier'] === intent.clientOrderId) return progressOf(order, intent);
       if (r.status === 422 && obj(obj(r.body).error).code === 'preflight_check_failure')

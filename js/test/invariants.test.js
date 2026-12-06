@@ -11,6 +11,9 @@ import { pageAsk } from '../src/bot/page.js';
 import { request as httpRequest } from 'node:http';
 
 const BASE = 'https://connect.trygalore.com';
+const RULES = 'rules-1';
+const versioned = value => ({ contractVersion: 1, ...value });
+const allowed = (id, args = [{}]) => ({ id, method: 'submit', args, decision: 'allowed', rulesHash: RULES });
 
 function writeBot(dir, { access = 'trading', snapshot = '() => ({ ok: 1 })', count = false } = {}) {
   const file = join(dir, 'bot.mjs');
@@ -34,47 +37,70 @@ function responder(handler) {
   };
 }
 
-test('an order is sent when the origin asks, with no local rule check', async () => {
+test('an order is sent only when the fresh rules hash matches an allowed decision', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'galore-inv-'));
   const file = writeBot(dir);
   const stop = new AbortController();
   let polls = 0;
+  const replies = [];
   const code = await runBot([file], {
-    env: { GALORE_API_KEY: 'k' }, signal: stop.signal, out() {}, err() {}, wait: async () => {},
-    fetchImpl: responder(path => {
-      if (path === '/v1/bot/connect') return [200, { session: 's1' }];
+    env: { GALORE_API_KEY: 'k', XDG_CONFIG_HOME: dir }, signal: stop.signal, out() {}, err() {}, wait: async () => {},
+    fetchImpl: responder((path, body) => {
+      if (path === '/v1/bot/connect') return [200, versioned({ session: 's1' })];
+      if (path === '/v1/bot/rules') return [200, versioned({ rulesHash: RULES })];
       if (path === '/v1/bot/next') {
         polls += 1;
-        if (polls === 1) return [200, { requests: [{ id: 'r1', method: 'submit', args: [{ instrument: 'AAPL', quantity: 100, limitPrice: 1 }] }] }];
+        if (polls === 1) return [200, versioned({ requests: [
+          allowed('ok', [{ instrument: 'AAPL', quantity: 100, limitPrice: 1 }]),
+          { id: 'stopped', method: 'submit', args: [{}], decision: 'stopped', rulesHash: RULES },
+          { id: 'stale', method: 'submit', args: [{}], decision: 'allowed', rulesHash: 'old' },
+          { id: 'missing', method: 'submit', args: [{}] },
+        ] })];
         stop.abort();
-        return [200, { requests: [] }];
+        return [200, versioned({ requests: [] })];
       }
+      replies.push(body);
       return [200, { accepted: true }];
     }),
   });
   assert.equal(code, 0);
   assert.equal((await import(pathToFileURL(file).href)).sentCount(), 1);
+  assert.equal(replies.find(item => item.id === 'stopped').error, 'Galore did not allow this trade. No order was sent.');
+  assert.equal(replies.find(item => item.id === 'stale').error, 'The rules changed since this trade was allowed. No order was sent.');
+  assert.equal(replies.find(item => item.id === 'missing').error, 'Galore did not allow this trade. No order was sent.');
 });
 
-test('a second delivery of submit calls the brokerage again', async () => {
+test('a second delivery of the same request does not call the brokerage again', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'galore-inv-'));
   const file = writeBot(dir);
   const stop = new AbortController();
   let polls = 0;
+  const replies = [];
   await runBot([file], {
-    env: { GALORE_API_KEY: 'k' }, signal: stop.signal, out() {}, err() {}, wait: async () => {},
-    fetchImpl: responder(path => {
-      if (path === '/v1/bot/connect') return [200, { session: 's1' }];
+    env: { GALORE_API_KEY: 'k', XDG_CONFIG_HOME: dir }, signal: stop.signal, out() {}, err() {}, wait: async () => {},
+    fetchImpl: async (url, init) => {
+      const path = url.slice(BASE.length);
+      const body = init?.body ? JSON.parse(init.body) : undefined;
+      const json = (status, value) => new Response(JSON.stringify(value), { status });
+      if (path === '/v1/bot/connect') return json(200, versioned({ session: 's1' }));
+      if (path === '/v1/bot/rules') return json(200, versioned({ rulesHash: RULES }));
       if (path === '/v1/bot/next') {
         polls += 1;
-        if (polls === 1) return [200, { requests: [{ id: 'a', method: 'submit', args: [{}] }, { id: 'b', method: 'submit', args: [{}] }] }];
+        if (polls === 1) return json(200, versioned({ requests: [allowed('same')] }));
+        const bot = await import(pathToFileURL(file).href);
+        while (bot.sentCount() < 1) await new Promise(resolve => setImmediate(resolve));
+        if (polls === 2) return json(200, versioned({ requests: [allowed('same')] }));
         stop.abort();
-        return [200, { requests: [] }];
+        return json(200, versioned({ requests: [] }));
       }
-      return [200, {}];
-    }),
+      replies.push(body);
+      return json(200, {});
+    },
   });
-  assert.equal((await import(pathToFileURL(file).href)).sentCount(), 2);
+  assert.equal((await import(pathToFileURL(file).href)).sentCount(), 1);
+  const same = replies.filter(item => item.id === 'same');
+  assert.equal(same.length, 2);
+  assert.ok(same.every(item => item.ok === true));
 });
 
 test('a lost reply is not retried by the connector', async () => {
@@ -83,15 +109,16 @@ test('a lost reply is not retried by the connector', async () => {
   const stop = new AbortController();
   let polls = 0;
   await runBot([file], {
-    env: { GALORE_API_KEY: 'k' }, signal: stop.signal, out() {}, err() {}, wait: async () => {},
+    env: { GALORE_API_KEY: 'k', XDG_CONFIG_HOME: dir }, signal: stop.signal, out() {}, err() {}, wait: async () => {},
     fetchImpl: async (url, init) => {
       const path = url.slice(BASE.length);
-      if (path === '/v1/bot/connect') return new Response(JSON.stringify({ session: 's1' }), { status: 200 });
+      if (path === '/v1/bot/connect') return new Response(JSON.stringify(versioned({ session: 's1' })), { status: 200 });
+      if (path === '/v1/bot/rules') return new Response(JSON.stringify(versioned({ rulesHash: RULES })), { status: 200 });
       if (path === '/v1/bot/next') {
         polls += 1;
-        if (polls === 1) return new Response(JSON.stringify({ requests: [{ id: 'r', method: 'submit', args: [{}] }] }), { status: 200 });
+        if (polls === 1) return new Response(JSON.stringify(versioned({ requests: [allowed('r')] })), { status: 200 });
         stop.abort();
-        return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+        return new Response(JSON.stringify(versioned({ requests: [] })), { status: 200 });
       }
       if (path === '/v1/bot/reply') throw new TypeError('socket hang up');
       return new Response('{}', { status: 200 });
@@ -105,7 +132,7 @@ test('a 401 on the poll submits nothing', async () => {
   const file = writeBot(dir);
   await assert.rejects(runBot([file], {
     env: { GALORE_API_KEY: 'k' }, out() {}, err() {}, wait: async () => {},
-    fetchImpl: responder(path => path === '/v1/bot/connect' ? [200, { session: 's1' }] : [401, { message: 'revoked' }]),
+    fetchImpl: responder(path => path === '/v1/bot/connect' ? [200, versioned({ session: 's1' })] : [401, { message: 'revoked' }]),
   }), /revoked/);
   assert.equal((await import(pathToFileURL(file).href)).sentCount(), 0);
 });
@@ -128,9 +155,9 @@ test('read_only and not_accepted never connect; signed_in and unknown do', async
       env: { GALORE_API_KEY: 'k' }, signal: stop.signal, out() {}, err() {}, wait: async () => {},
       fetchImpl: responder(path => {
         calls.push(path);
-        if (path === '/v1/bot/connect') return [200, { session: 's1' }];
+        if (path === '/v1/bot/connect') return [200, versioned({ session: 's1' })];
         stop.abort();
-        return [200, { requests: [] }];
+        return [200, versioned({ requests: [] })];
       }),
     });
     assert.ok(calls.includes('/v1/bot/connect'), access);
@@ -165,12 +192,12 @@ test('a non-finite bot answer is an error, not JSON null', async () => {
   await runBot([file], {
     env: { GALORE_API_KEY: 'k' }, signal: stop.signal, out() {}, err() {}, wait: async () => {},
     fetchImpl: responder((path, body) => {
-      if (path === '/v1/bot/connect') return [200, { session: 's1' }];
+      if (path === '/v1/bot/connect') return [200, versioned({ session: 's1' })];
       if (path === '/v1/bot/next') {
         polls += 1;
-        if (polls === 1) return [200, { requests: [{ id: 'r', method: 'snapshot', args: [] }] }];
+        if (polls === 1) return [200, versioned({ requests: [{ id: 'r', method: 'snapshot', args: [] }] })];
         stop.abort();
-        return [200, { requests: [] }];
+        return [200, versioned({ requests: [] })];
       }
       replies.push(body);
       return [200, {}];

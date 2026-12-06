@@ -232,10 +232,10 @@ export function webullTrading({ request, accountId, region = 'us', environment: 
      * Places the order once. Only a rate-limit refusal is documented as processing nothing; any other answer that
      * isn't a clear acceptance is unknown, and Galore reads the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       const order = inspect(payload);
       guard();
-      const r = await request('POST', '/trading/orders/place', { body: payload }), b = obj(r.body), id = order.clientOrderId.slice('galore-'.length);
+      const r = await request('POST', '/trading/orders/place', { signal: gate?.signal, body: payload }), b = obj(r.body), id = order.clientOrderId.slice('galore-'.length);
       if (r.status === 200 && b.client_order_id === id && typeof b.order_id === 'string' && b.order_id)
         return { state: 'accepted', orderId: b.order_id, filledQuantity: 0, averageFillPrice: null, message: 'Webull accepted the order.' };
       if (r.status === 429) return { state: 'rejected', filledQuantity: 0, averageFillPrice: null, message: 'Webull refused the order because of its request limit. Nothing was placed.' };

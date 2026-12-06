@@ -19,7 +19,7 @@ test('signed_in and unknown are not trading, and only allowed may send', () => {
   assert.throws(() => orderIfAllowed(null, () => 'sent'), /did not allow/);
 });
 
-test('the bot connector still has no local allowed gate', () => {
+test('submit goes through orderIfAllowed', () => {
   const bot = readFileSync(new URL('../src/bot.js', import.meta.url), 'utf8');
-  assert.equal(bot.includes('orderIfAllowed('), false);
+  assert.match(bot, /orderIfAllowed\(decision,/);
 });

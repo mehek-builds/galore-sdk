@@ -31,9 +31,9 @@
  */
 
 /**
- * A request from /v1/bot/next. It has no decision field, so it is not an AllowedDecision.
- * The connector runs it without calling orderIfAllowed. That is the missing local gate.
- * @typedef {{ method?: unknown, id?: unknown, args?: unknown }} BotAsk
+ * A request from /v1/bot/next. `decision` and `rulesHash` are untrusted until
+ * decisionOf and a fresh rules read agree. This object is not an AllowedDecision.
+ * @typedef {{ method?: unknown, id?: unknown, args?: unknown, decision?: unknown, rulesHash?: unknown }} BotAsk
  */
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -87,10 +87,10 @@ export function isAllowed(decision) {
 }
 
 /**
- * The only function that takes an allowed decision and then runs `send`.
- * runBot does not call it. A BotAsk cannot be passed here.
+ * The only function that runs `send`. The argument is an allowed decision, not a
+ * BotAsk and not a stopped, held, or needs_person decision.
  * @template T
- * @param {CheckDecision | null} decision
+ * @param {AllowedDecision} decision
  * @param {() => T} send
  * @returns {T}
  */

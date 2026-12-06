@@ -201,9 +201,9 @@ export function okxTrading({ request, pub, accountId, environment: mode = 'paper
      * Places the order once. A refusal OKX documents as nothing placed is final; any other answer is unknown, and
      * Galore finds the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       inspect(payload);
-      const r = await request('POST', '/api/v5/trade/order', { body: payload }), b = obj(r.body);
+      const r = await request('POST', '/api/v5/trade/order', { signal: gate?.signal, body: payload }), b = obj(r.body);
       const d = Array.isArray(b.data) && b.data.length === 1 ? obj(b.data[0]) : null;
       if (r.status === 200 && b.code === '0' && d && d.sCode === '0' && typeof d.ordId === 'string' && d.ordId !== '' && d.clOrdId === payload.clOrdId)
         return { state: 'accepted', orderId: d.ordId, filledQuantity: 0, averageFillPrice: null, message: 'OKX accepted the order.' };

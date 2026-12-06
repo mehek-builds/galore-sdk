@@ -233,9 +233,9 @@ export function coinbaseTrading({ request, accountId, now = Date.now }) {
      * Places the order once. A clear refusal means nothing was placed; any other answer is unknown, and Galore finds
      * the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       const order = inspect(payload);
-      const r = await request('POST', '/api/v3/brokerage/orders', { body: payload }), b = obj(r.body), s = obj(b.success_response), e = obj(b.error_response);
+      const r = await request('POST', '/api/v3/brokerage/orders', { signal: gate?.signal, body: payload }), b = obj(r.body), s = obj(b.success_response), e = obj(b.error_response);
       if (r.status === 200 && b.success === true && typeof s.order_id === 'string' && s.order_id) {
         if (s.client_order_id !== undefined && String(s.client_order_id).replace(/-/g, '').toLowerCase() !== order.clientOrderId.slice(7)) throw new Error(`Coinbase answered with an order for a different id. Galore will look the order up by its id; it is never sent twice.`);
         return { state: 'accepted', orderId: s.order_id, filledQuantity: 0, averageFillPrice: null, message: 'Coinbase accepted the order.' };

@@ -67,7 +67,7 @@
 //       https://www.mql5.com/en/docs/constants/tradingconstants/orderproperties (ORDER_FILLING_RETURN for pending orders)
 //       https://www.mql5.com/en/docs/constants/environment_state/marketinfoconstants (tick value, trade modes, expiry flags)
 //       https://www.mql5.com/en/docs/constants/errorswarnings/enum_trade_return_codes
-import { env, requireToolkit, environment } from './_shared.mjs';
+import { env, requireToolkit, environment, withTimeout } from './_shared.mjs';
 
 /** Reads the terminal's trading switches through the bridge. Returns nulls when the bridge doesn't answer clearly. */
 export async function mt5SetupAnswers({ url = 'http://127.0.0.1:8766', token, account, mode = 'paper', fetchImpl = globalThis.fetch, timeoutMs = 8000 }) {
@@ -86,8 +86,8 @@ export async function mt5SetupAnswers({ url = 'http://127.0.0.1:8766', token, ac
 export function mt5Bridge({ url = 'http://127.0.0.1:8766', token, account, mode = 'paper', fetchImpl = globalThis.fetch, timeoutMs = 8000 }) {
   const u = new URL(url);
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) throw new Error('The MT5 bridge must run on this computer.');
-  return async (op, args = {}) => {
-    const res = await fetchImpl(new URL(`/v1/${op}`, u), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ account, environment: mode, args }), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+  return async (op, args = {}, signal) => {
+    const res = await fetchImpl(new URL(`/v1/${op}`, u), { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ account, environment: mode, args }), signal: withTimeout(timeoutMs, signal), redirect: 'error' });
     const data = res.status === 200 ? await res.json().catch(() => null) : null;
     if (!data?.ok || data.account !== account || data.environment !== mode) throw new Error(`The MT5 bridge didn't answer ${op} for ${account} (${res.status}). The terminal may be disconnected, trading may be off, or it may be another account.`);
     return data.result;
@@ -253,9 +253,10 @@ export function mt5Trading({ call, accountId, environment: mode, now = Date.now,
      * Sends the order once. A refusal before sending, or a documented MT5 refusal code, means nothing was placed; any
      * other answer is unknown, and Galore finds the order by its id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       inspect(payload);
-      const r = obj(await call('order_send', { request: payload }));
+      if (gate?.signal?.aborted) return { state: 'rejected', filledQuantity: 0, averageFillPrice: null, message: 'The key was revoked before the order was sent. No order was sent.' };
+      const r = obj(await call('order_send', { request: payload }, gate?.signal));
       if (r.sent === false) return { state: 'rejected', filledQuantity: 0, averageFillPrice: null, message: `The MT5 bridge refused the order before sending it: ${String(r.reason).slice(0, 300)}. No order was sent.` };
       if (r.sent === true && ACCEPTED.has(r.retcode) && typeof r.order === 'string' && /^[1-9]\d*$/.test(r.order))
         return { state: 'accepted', orderId: r.order, filledQuantity: 0, averageFillPrice: null, message: 'MT5 accepted the order.' };

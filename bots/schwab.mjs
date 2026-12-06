@@ -162,7 +162,8 @@ export function schwabTrading({ request, accountNumber, now = Date.now }) {
       return { ok: false, message: `Schwab's preview passed this order, but ${SCHWAB_NO_CLIENT_ID.charAt(0).toLowerCase()}${SCHWAB_NO_CLIENT_ID.slice(1)}` };
     },
     /** Never sends: refused here, before Schwab is called, so nothing was placed. */
-    async submit(payload) {
+    async submit(payload, gate) {
+      if (gate?.signal?.aborted) return { state: 'rejected', filledQuantity: 0, averageFillPrice: null, message: 'The key was revoked before the order was sent.' };
       inspect(payload);
       return { state: 'rejected', filledQuantity: 0, averageFillPrice: null, message: SCHWAB_NO_CLIENT_ID };
     },

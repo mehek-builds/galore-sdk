@@ -197,9 +197,9 @@ export function binanceTrading({ request, pub, accountId, environment: mode = 'p
      * Places the order once. A refusal Binance documents as nothing placed is final; any other answer is unknown, and
      * Galore finds the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       inspect(payload);
-      const r = await request('POST', '/api/v3/order', { query: payload }), b = obj(r.body);
+      const r = await request('POST', '/api/v3/order', { query: payload, signal: gate?.signal }), b = obj(r.body);
       if (r.status === 200 && (typeof b.orderId === 'number' || typeof b.orderId === 'string') && String(b.orderId) !== '' && b.clientOrderId === payload.newClientOrderId)
         return { state: 'accepted', orderId: String(b.orderId), filledQuantity: 0, averageFillPrice: null, message: 'Binance accepted the order.' };
       const code = Number(b.code), msg = typeof b.msg === 'string' ? b.msg : '';

@@ -1,5 +1,6 @@
-import { readFileSync, realpathSync, existsSync, writeFileSync } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, realpathSync, existsSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { resolve, basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { probeBrokerSetup } from './bot/broker-probes.js';
@@ -7,7 +8,18 @@ import { CliError, apiKey, request, run as runLive, openBrowser } from './live.j
 import { applySettings, guidedSetup, guideText, terminalAsk, savedSettings } from './bot/setup.js';
 import { GUIDES } from './bot/guides.js';
 import { pageAsk } from './bot/page.js';
-import { canTrade, classifyAccess, isRecord, probe, stopsBeforeLink } from './brands.js';
+import { canTrade, classifyAccess, decisionOf, isAllowed, isRecord, orderIfAllowed, probe, stopsBeforeLink } from './brands.js';
+
+/** The bot connector contract this SDK will act on. A different version is refused. */
+export const CONTRACT_VERSION = 1;
+const VENUE_ID_FIELDS = ['newClientOrderId', 'clientOid', 'clOrdId', 'client_order_id', 'orderLinkId', 'cl_ord_id', 'cOID'];
+const NOT_ALLOWED = 'Galore did not allow this trade. No order was sent.';
+const RULES_CHANGED = 'The rules changed since this trade was allowed. No order was sent.';
+const RULES_UNCONFIRMED = 'Galore did not confirm the rules still in force. No order was sent.';
+const REVOKED_BEFORE = 'This computer\'s key was revoked. No order was sent.';
+const REVOKED_DURING = 'The key was revoked while the brokerage call was in flight. The order may already have been accepted.';
+const NO_ID = 'This trade has no request id. No order was sent.';
+const IN_FLIGHT = 'This request is already in flight. No second order was sent.';
 
 export const BOT_HELP = `Link your trading bot to Galore. Your broker keys stay on this computer.
   galore bot check <file>   Set up and check your broker key. Nothing is sent.
@@ -102,7 +114,70 @@ export async function checkKey(bot, out) {
   return access;
 }
 
-/** A server request. It is not an allowed check, and this function does not call orderIfAllowed. @param {Record<string, unknown>} bot @param {import('./brands.js').BotAsk} req */
+/** @param {unknown} value */
+function sameContract(value) {
+  return isRecord(value) && value['contractVersion'] === CONTRACT_VERSION;
+}
+
+/** @param {NodeJS.ProcessEnv} env */
+function sendsDir(env) {
+  return join(env['XDG_CONFIG_HOME'] || join(homedir(), '.config'), 'galore', 'sends');
+}
+
+/** @param {NodeJS.ProcessEnv} env @param {string} id */
+function sendFile(env, id) {
+  return join(sendsDir(env), createHash('sha256').update(id).digest('hex') + '.json');
+}
+
+/**
+ * Claim this request id before the brokerage call. A second claim returns the stored reply.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} id
+ * @returns {{ fresh: true, file: string } | { fresh: false, result: { ok: boolean, result?: unknown, error?: string } }}
+ */
+function claimSend(env, id) {
+  const dir = sendsDir(env);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = sendFile(env, id);
+  try {
+    writeFileSync(file, JSON.stringify({ id, state: 'claimed' }) + '\n', { flag: 'wx', mode: 0o600 });
+    return { fresh: true, file };
+  } catch (error) {
+    const code = isRecord(error) ? error['code'] : undefined;
+    if (code !== 'EEXIST') throw error;
+    /** @type {unknown} */
+    let saved;
+    try { saved = JSON.parse(readFileSync(file, 'utf8')); } catch { saved = {}; }
+    if (isRecord(saved) && isRecord(saved['result']) && typeof saved['result']['ok'] === 'boolean') {
+      return { fresh: false, result: /** @type {{ ok: boolean, result?: unknown, error?: string }} */ (saved['result']) };
+    }
+    return { fresh: false, result: { ok: false, error: IN_FLIGHT } };
+  }
+}
+
+/** @param {string} file @param {string} id @param {{ ok: boolean, result?: unknown, error?: string }} result */
+function completeSend(file, id, result) {
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(temp, JSON.stringify({ id, state: 'done', result }) + '\n', { flag: 'wx', mode: 0o600 });
+  renameSync(temp, file);
+}
+
+/** Put the request id on a client-order-id field the payload already has, or on clientOrderId when the payload has no venue id. @param {unknown[]} args @param {string} id */
+function stampClientId(args, id) {
+  const first = args[0];
+  if (!isRecord(first)) return args;
+  const copy = { ...first };
+  let venueField = false;
+  for (const field of VENUE_ID_FIELDS) {
+    if (!(field in copy)) continue;
+    venueField = true;
+    if (copy[field] === '' || copy[field] === undefined) copy[field] = id;
+  }
+  if (!venueField && (typeof copy['clientOrderId'] !== 'string' || copy['clientOrderId'] === '')) copy['clientOrderId'] = id;
+  return [copy, ...args.slice(1)];
+}
+
+/** @param {Record<string, unknown>} bot @param {import('./brands.js').BotAsk} req */
 async function answer(bot, req) {
   const method = typeof req.method === 'string' ? req.method : '';
   const fn = bot[method];
@@ -159,10 +234,68 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
 
   let key;
   try { key = apiKey(env, base); } catch { err('First, approve this computer in your browser.'); await login(['login', '--label', `${bot.venue} bot`, '--url', base], { env, err, out: () => {} }); key = apiKey(env, base); }
-  const info = { venue: String(bot.venue), accountId: String(bot.accountId), environment: bot.environment === 'live' ? 'live' : 'paper', binding: String(bot.binding ?? bot.id ?? bot.venue).slice(0, 200), moduleHash: hash,
+  const info = { contractVersion: CONTRACT_VERSION, venue: String(bot.venue), accountId: String(bot.accountId), environment: bot.environment === 'live' ? 'live' : 'paper', binding: String(bot.binding ?? bot.id ?? bot.venue).slice(0, 200), moduleHash: hash,
     ...(bot.capabilities ? { capabilities: bot.capabilities } : {}), approvalOrigins: [...(bot.approvalOrigins ?? [])], methods: METHODS.filter(m => typeof bot[m] === 'function'), instance: randomUUID() };
   /** @param {string} path @param {unknown} body */
   const post = (path, body) => request(base, path, { method: 'POST', body, key, fetchImpl });
+  const calls = new AbortController();
+  let revoked = false;
+  const noteRevoke = () => { revoked = true; calls.abort(); };
+
+  /** @param {unknown} at */
+  async function rulesHash(at) {
+    const r = await post('/v1/bot/rules', { session: at });
+    if (r.status === 401) { noteRevoke(); throw new CliError('This computer\'s key was revoked. Run: galore login'); }
+    if (r.status !== 200 || !sameContract(r.value) || !isRecord(r.value) || typeof r.value['rulesHash'] !== 'string') return null;
+    return r.value['rulesHash'];
+  }
+
+  /**
+   * Submit only for an allowed decision whose rules hash still matches.
+   * @param {import('./brands.js').BotAsk} req
+   * @param {unknown} at
+   */
+  async function submitIfAllowed(req, at) {
+    const id = typeof req.id === 'string' && req.id.length > 0 && req.id.length <= 200 ? req.id : '';
+    if (!id) return { ok: false, error: NO_ID };
+    const decision = decisionOf(req.decision);
+    if (!isAllowed(decision)) return { ok: false, error: NOT_ALLOWED };
+    if (revoked || calls.signal.aborted) return { ok: false, error: REVOKED_BEFORE };
+    const fresh = await rulesHash(at);
+    if (revoked || calls.signal.aborted) return { ok: false, error: REVOKED_BEFORE };
+    if (fresh === null) return { ok: false, error: RULES_UNCONFIRMED };
+    if (fresh !== req.rulesHash) return { ok: false, error: RULES_CHANGED };
+    const claim = claimSend(env, id);
+    if (!claim.fresh) return claim.result;
+    if (revoked || calls.signal.aborted) {
+      const refused = { ok: false, error: REVOKED_BEFORE };
+      completeSend(claim.file, id, refused);
+      return refused;
+    }
+    const fn = bot['submit'];
+    if (typeof fn !== 'function') {
+      const missing = { ok: false, error: 'This bot has no submit().' };
+      completeSend(claim.file, id, missing);
+      return missing;
+    }
+    const args = stampClientId(Array.isArray(req.args) ? req.args : [], id);
+    try {
+      const value = await orderIfAllowed(decision, () => fn(...args, { signal: calls.signal, clientOrderId: id }));
+      const done = revoked || calls.signal.aborted
+        ? { ok: false, error: REVOKED_DURING }
+        : value === undefined ? { ok: true, result: null } : { ok: true, result: JSON.parse(JSON.stringify(value, (key, item) => {
+          if (typeof item === 'number' && !Number.isFinite(item)) throw new Error(`The answer had a non-finite number${key ? ` (${key})` : ''}.`);
+          return item;
+        })) };
+      completeSend(claim.file, id, done);
+      return done;
+    } catch (error) {
+      const aborted = revoked || calls.signal.aborted || (error instanceof Error && error.name === 'AbortError');
+      const done = { ok: false, error: aborted ? REVOKED_DURING : short(error) };
+      completeSend(claim.file, id, done);
+      return done;
+    }
+  }
 
   /** @type {unknown} */
   let session;
@@ -174,24 +307,27 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
     try {
       if (!session) {
         const r = await post('/v1/bot/connect', info);
-        if (r.status === 401) throw new CliError('Galore did not accept this computer\'s key. Run: galore login');
+        if (r.status === 401) { noteRevoke(); throw new CliError('Galore did not accept this computer\'s key. Run: galore login'); }
         const linked = isRecord(r.value) ? r.value : {};
         if (r.status === 409) { if (!waiting) err(String(linked['message'] ?? 'Another computer has this bot linked.')); waiting = true; await wait(30000); continue; }
         if (r.status !== 200) throw new CliError(String(linked['message'] ?? `Galore refused the link (HTTP ${r.status}).`));
+        if (!sameContract(linked)) throw new CliError(`This Galore account speaks a different contract than this SDK (wanted ${CONTRACT_VERSION}). No orders were sent.`);
         session = linked['session']; waiting = false;
         if (!announced) { out(`Linked: your ${info.venue} bot (${info.environment === 'live' ? 'real money' : 'practice'}). Keep this window open.\nNext: ask your AI to set rules for ${info.venue} in Galore, then approve them.`); announced = true; }
         else out('Reconnected.');
       }
       const r = await post('/v1/bot/next', { session, wait_ms: 25000 });
       if (r.status === 409) { session = undefined; err('Galore ended this link. Linking again.'); await wait(5000); continue; }
-      if (r.status === 401) throw new CliError('This computer\'s key was revoked. Run: galore login');
+      if (r.status === 401) { noteRevoke(); throw new CliError('This computer\'s key was revoked. Run: galore login'); }
       if (r.status === 429) { await wait(Number(r.headers.get('retry-after') ?? 5) * 1000); continue; }
       if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      if (!sameContract(r.value)) throw new CliError(`Galore answered with a different contract than this SDK (wanted ${CONTRACT_VERSION}). No orders were sent.`);
       backoff = 1000;
       const next = /** @type {{ requests?: import('./brands.js').BotAsk[] }} */ (r.value);
       for (const req of next.requests ?? []) {
+        if (revoked) break;
         const at = session;
-        const job = answer(bot, req).then(result => post('/v1/bot/reply', { session: at, id: req.id, ...result })).catch(() => {}).finally(() => working.delete(job));
+        const job = (req.method === 'submit' ? submitIfAllowed(req, at) : answer(bot, req)).then(result => post('/v1/bot/reply', { session: at, id: req.id, ...result })).catch(() => {}).finally(() => working.delete(job));
         working.add(job);
       }
     } catch (e) {
