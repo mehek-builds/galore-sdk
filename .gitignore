@@ -1,4 +1,7 @@
 node_modules/
+proofs/tla/.tlc/
+proofs/tla/states/
+proofs/tla/*TTrace*
 dist/
 __pycache__/
 *.egg-info/
