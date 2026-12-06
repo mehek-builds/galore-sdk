@@ -74,7 +74,7 @@ function fail(r) {
   throw new CliError(`${v.message ?? v.error ?? 'Request failed'} (${v.error ?? 'error'}, HTTP ${r.status})`);
 }
 
-function openBrowser(url) {
+export function openBrowser(url) {
   const [cmd, args] = platform() === 'darwin' ? ['open', [url]] : platform() === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]];
   try { spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch { /* print only */ }
 }

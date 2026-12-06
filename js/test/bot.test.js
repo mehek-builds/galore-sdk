@@ -57,7 +57,7 @@ test('first run: a missing broker file is downloaded from Galore, then every mis
   const sample = "import { env } from './_shared.mjs';\nexport async function createConnection() { env('KRAKEN_API_KEY'); env('KRAKEN_API_SECRET'); env('KRAKEN_PAIR', 'XBTUSD'); }\n";
   const shared = "export function env(n, f) { const v = process.env[n] ?? f; if (!v) throw new Error(`Set ${n} in your bot's environment.`); return v; }\n";
   const fetchImpl = async url => { got.push(url); return new Response(url.endsWith('kraken.mjs') ? sample : url.endsWith('_shared.mjs') ? shared : '', { status: 200 }); };
-  await assert.rejects(runBot(['check', join(dir, 'kraken.mjs')], { env: {}, fetchImpl, out: s => outs.push(s) }), e => /Missing: KRAKEN_API_KEY, KRAKEN_API_SECRET\./.test(e.message) && !/KRAKEN_PAIR/.test(e.message));
+  await assert.rejects(runBot(['check', join(dir, 'kraken.mjs')], { env: {}, fetchImpl, out: s => outs.push(s), ask: undefined }), e => /Kraken needs a few settings first/.test(e.message) && /Private key: The Private key/.test(e.message) && /Create API key/.test(e.message) && !/KRAKEN_PAIR/.test(e.message));
   assert.deepEqual(got.map(u => u.split('/').pop()), ['kraken.mjs', '_shared.mjs', '_token.mjs']);
   assert.match(outs.join('\n'), /Saved Galore's kraken\.mjs/);
   await assert.rejects(runBot([join(dir, 'my-bot.mjs')], { env: {}, fetchImpl, out: () => {} }), /no my-bot\.mjs in this folder/);
