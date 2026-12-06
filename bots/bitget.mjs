@@ -45,6 +45,9 @@
 // unknown. The fee used is the highest of the account's own taker and maker rates and the symbol's listed ones.
 import { createHmac } from 'node:crypto';
 import { makeRequest, env, requireToolkit, environment } from './_shared.mjs';
+import { unitsOnStep, dollarQuotesFrom, STABLECOINS } from './_decimal.mjs';
+export { dollarQuotesFrom, STABLECOINS };
+const onStep = (value, stepText, what) => unitsOnStep(value, stepText, what, 'Bitget');
 
 /** Base64 HMAC-SHA256 of timestamp + METHOD + path (+ ?query) + body. */
 export const bitgetSignature = (secret, timestamp, method, path, query, body = '') => createHmac('sha256', secret).update(`${timestamp}${method}${path}${query ? `?${query}` : ''}${body}`).digest('base64');
@@ -62,8 +65,6 @@ const num = v => (v === null || v === undefined || v === '' ? NaN : Number(v));
 const SYMBOL = /^[A-Z0-9]{2,30}$/;
 const DECIMAL = /^\d+(\.\d+)?$/;
 const CLIENT_ID = /^galore-[0-9a-f]{32}$/;
-/** Stablecoins a member may choose to count as dollars. */
-export const STABLECOINS = ['USDT', 'USDC'];
 /** USDC and USDT must trade within this share of one to one before either counts as a dollar. */
 const PEG_BAND = 0.005;
 const FORCE = { GTC: 'gtc', IOC: 'ioc' };
@@ -78,16 +79,6 @@ const PAYLOAD_KEYS = ['clientOid', 'force', 'orderType', 'price', 'side', 'size'
 const REFUSALS = new Set(['43012', '43006', '43007', '43008', '43009', '43010', '45110', '45111', '45112', '45115', '40014', '40006', '40009', '40012', '40037', '43119', '43120']);
 /** Bitget gives precision as a count of decimals; the step is one unit in the last of them. */
 const stepOf = precision => (Number.isSafeInteger(precision) && precision >= 0 && precision <= 18 ? (precision === 0 ? '1' : `0.${'0'.repeat(precision - 1)}1`) : null);
-const placesOf = text => (DECIMAL.test(String(text)) ? (String(text).split('.')[1] ?? '').replace(/0+$/, '').length : NaN);
-/** A number as an exact decimal string on the step, or a refusal naming the step. */
-function onStep(value, stepText, what) {
-  const places = placesOf(stepText), step = Number(stepText);
-  if (!Number.isFinite(places) || !(step > 0)) throw new Error(`Bitget didn't give a usable step for the ${what}. No order was sent.`);
-  const units = Math.round(value / step);
-  if (!Number.isSafeInteger(units) || units <= 0 || Math.abs(value / step - units) > 1e-7) throw new Error(`The ${what} ${value} isn't in Bitget's steps of ${stepText}. No order was sent.`);
-  const digits = (BigInt(units) * BigInt(Math.round(step * 10 ** places))).toString().padStart(places + 1, '0');
-  return places ? `${digits.slice(0, -places)}.${digits.slice(-places)}` : digits;
-}
 /** Bitget's data, or a thrown error. Bitget answers "00000" for success. */
 function data(r, what) {
   if (r.status !== 200 || obj(r.body).code !== '00000') throw new Error(`Bitget didn't answer ${what} (${obj(r.body).code ?? r.status}). No order was sent.`);
@@ -272,13 +263,6 @@ export function bitgetTrading({ request, accountId, environment: mode, dollarQuo
       return { investedUsd };
     },
   };
-}
-
-/** The stablecoins the member chose to count as dollars, from BITGET_DOLLAR_STABLECOINS. */
-export function dollarQuotesFrom(value, name) {
-  const list = (value ?? '').split(',').map(s => s.trim()).filter(Boolean);
-  for (const coin of list) if (!STABLECOINS.includes(coin)) throw new Error(`${name} takes ${STABLECOINS.join(' or ')}, not ${coin}.`);
-  return ['USD', ...new Set(list)];
 }
 
 export async function createConnection(galore) {

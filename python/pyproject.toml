@@ -36,6 +36,9 @@ Issues = "https://github.com/mehek-builds/galore-sdk/issues"
 "Live API" = "https://connect.trygalore.com/connect/api"
 "API reference" = "https://trygalore.com/api/sandbox/openapi.json"
 
+[project.optional-dependencies]
+test = ["hypothesis>=6.140"]
+
 [project.scripts]
 galore = "galore_sdk.cli:main"
 

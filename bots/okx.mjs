@@ -37,6 +37,9 @@
 //   charge, so the size of the rate is used), demo trading header, error codes (50000 to 51999).
 import { createHmac } from 'node:crypto';
 import { makeRequest, env, requireToolkit, environment, knownHost } from './_shared.mjs';
+import { placesOf, amountsClose as close, onStep as onStepFor, settleFill, dollarQuotesFrom, STABLECOINS } from './_decimal.mjs';
+export { settleFill, dollarQuotesFrom, STABLECOINS };
+export const onStep = (value, step, what) => onStepFor(value, step, what, 'OKX');
 
 /** Base64 HMAC-SHA256 of timestamp + METHOD + path (with ?query) + body. */
 export const okxSignature = (secret, timestamp, method, pathWithQuery, body = '') => createHmac('sha256', secret).update(`${timestamp}${method}${pathWithQuery}${body}`).digest('base64');
@@ -70,7 +73,6 @@ const OKX_ID = /^[0-9a-f]{32}$/;
 const ORD_TYPE = { GTC: 'limit', IOC: 'ioc' };
 const TIME_IN_FORCE = Object.keys(ORD_TYPE);
 const PAYLOAD_KEYS = ['clOrdId', 'instId', 'ordType', 'px', 'side', 'sz', 'tdMode'];
-export const STABLECOINS = ['USDT', 'USDC'];
 const PEG_BAND = 0.005;
 /** Account modes where spot orders trade cash with tdMode "cash": 1 Spot mode, 2 Futures mode. */
 const CASH_MODES = ['1', '2'];
@@ -83,35 +85,12 @@ const SURE_TOP = new Set(['50100', '50101', '50102', '50103', '50104', '50105', 
  */
 const SURE_ORDER = new Set(['51000', '51001', '51005', '51006', '51008', '51009', '51010', '51020', '51021', '51022', '51024', '51121', '51131', '51137', '51138', '50122', '50123']);
 
-const placesOf = text => (DECIMAL.test(String(text)) ? (String(text).split('.')[1] ?? '').replace(/0+$/, '').length : NaN);
-/** A number as the exact decimal string OKX takes, only if it is a whole number of steps. */
-export function onStep(value, step, what) {
-  const places = placesOf(step);
-  if (!Number.isFinite(places) || !(Number(step) > 0)) throw new Error(`OKX didn't give a usable step for the ${what}. No order was sent.`);
-  const text = value.toFixed(places);
-  const scaled = t => { const [w, f = ''] = String(t).split('.'); return BigInt(w + f.padEnd(places, '0').slice(0, places)); };
-  if (Math.abs(Number(text) - value) > 1e-12 * Math.max(1, Math.abs(value)) || scaled(text) % scaled(step) !== 0n) throw new Error(`The ${what} ${value} isn't on OKX's step of ${step} for this pair. No order was sent.`);
-  return text;
-}
 /** OKX's data array, or a thrown error naming what was refused. OKX reports errors in `code`. */
 function result(r, what) {
   const b = obj(r.body);
   if (r.status !== 200 || b.code !== '0' || !Array.isArray(b.data)) throw new Error(`OKX didn't answer ${what} (${b.code ?? r.status}${b.msg ? `: ${String(b.msg).slice(0, 200)}` : ''}). No order was sent.`);
   return b.data;
 }
-const close = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
-/**
- * Galore compares fills exactly. A fill equal to the order's size (to one part in a billion) is reported as that size,
- * and an average a rounding hair past the limit (one part in a billion) is reported as the limit. A real breach is left
- * as it is, so Galore flags it.
- */
-export function settleFill(intent, done, average) {
-  const filledQuantity = close(done, intent.quantity) ? intent.quantity : done;
-  if (average === null || !Number.isFinite(average)) return { filledQuantity, averageFillPrice: null };
-  const over = intent.side === 'buy' ? average - intent.limitPrice : intent.limitPrice - average;
-  return { filledQuantity, averageFillPrice: over > 0 && over <= 1e-9 * intent.limitPrice ? intent.limitPrice : average };
-}
-
 /**
  * The trading half of the connection: OKX's state, the exact order, Galore's own pre-send checks, one send and lookup.
  * `dollarQuotes` are the quote currencies counted as US dollars: USD, plus any stablecoin the member chose.
@@ -262,13 +241,6 @@ export function okxTrading({ request, pub, accountId, environment: mode = 'paper
       return { investedUsd };
     },
   };
-}
-
-/** The stablecoins the member chose to count as dollars. */
-export function dollarQuotesFrom(value, name) {
-  const list = (value ?? '').split(',').map(s => s.trim()).filter(Boolean);
-  for (const coin of list) if (!STABLECOINS.includes(coin)) throw new Error(`${name} takes ${STABLECOINS.join(' or ')}, not ${coin}.`);
-  return ['USD', ...new Set(list)];
 }
 
 export async function createConnection(galore) {
