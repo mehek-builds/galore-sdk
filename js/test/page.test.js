@@ -21,7 +21,7 @@ test('keys page: only this address and host get in, and an answer reaches the qu
   assert.equal((await raw(url, { host: 'evil.test' })).status, 404);
   assert.equal((await raw(url.replace(/\/[^/]+$/, '/wrong'))).status, 404);
   const state = JSON.parse((await raw(url + '/state')).body);
-  assert.deepEqual(state.question, { id: '1', text: 'Private key: ', secret: true, multiline: false });
+  assert.deepEqual(state.question, { id: '1', text: 'Private key: ', secret: true, multiline: false, hint: '', n: 0, total: 0 });
   assert.deepEqual(state.log, ['Open https://example.com']);
   // A plain form post (no JSON type) is refused; the right one answers.
   assert.equal((await raw(url + '/answer', { method: 'POST', body: 'id=1&value=x', type: 'application/x-www-form-urlencoded' })).status, 404);
