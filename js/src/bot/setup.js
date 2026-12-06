@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { GUIDES } from './guides.js';
+import { LOGOS } from './logos.js';
 
 export const settingsFile = (broker, env = process.env) => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'galore', 'bots', `${broker}.json`);
 export function savedSettings(broker, env = process.env) { try { return JSON.parse(readFileSync(settingsFile(broker, env), 'utf8')); } catch { return {}; } }
@@ -82,24 +83,27 @@ export function guideText(broker, missing) {
 export async function guidedSetup({ broker, missing, ask, out, browser, fetchImpl = fetch, env = process.env }) {
   const g = GUIDES[broker];
   if (!g) throw new Error(`No guide for ${broker}.`);
-  if (missing.some(n => g.settings[n] && !g.settings[n].auto)) {
+  const asked = missing.filter(n => g.settings[n] && !g.settings[n].auto);
+  // The keys page shows the how-to as its own steps; sign-in messages go on the page and to the output.
+  ask.guide?.({ name: g.name, where: g.where, steps: g.steps, note: g.note ?? '', logo: LOGOS[broker] ?? '' });
+  const both = ask.show ? s => { out(s); ask.show(s); } : out;
+  if (asked.length) {
     out(`\nLet's set up ${g.name}. Your answers stay on this computer.\n`);
     out(`Open ${g.where}`);
     g.steps.forEach((s, i) => out(`  ${i + 1}. ${s}`));
     if (g.note) out(`Note: ${g.note}`);
     out('');
-  } else out(`\nSigning in to ${g.name} again. Your keys are already saved.`);
+  } else both(`Signing in to ${g.name} again. Your keys are already saved.`);
   const values = {};
-  for (const name of missing) {
+  for (const [i, name] of asked.entries()) {
     const s = g.settings[name];
-    if (!s || s.auto) continue;
     out(s.where);
     let v = '';
-    while (!v) v = await ask(`${s.label}: `, Boolean(s.secret), Boolean(s.multiline));
+    while (!v) v = await ask(`${s.label}: `, Boolean(s.secret), Boolean(s.multiline), { hint: s.where, n: i + 1, total: asked.length, label: s.label });
     values[name] = v;
     process.env[name] = v;
   }
-  if (g.signIn) Object.assign(values, await g.signIn({ values: { ...savedSettings(broker, env).values, ...values }, ask, out, browser, fetchImpl, missing }));
+  if (g.signIn) Object.assign(values, await g.signIn({ values: { ...savedSettings(broker, env).values, ...values }, ask, out: both, browser, fetchImpl, missing }));
   for (const [k, v] of Object.entries(values)) process.env[k] = v;
   const file = save(broker, env, values);
   out(`\nSaved to ${file} (only you can read it).`);

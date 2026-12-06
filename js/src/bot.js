@@ -117,8 +117,7 @@ export async function runBot(argv, { env = process.env, out = s => process.stdou
     const todo = signInOnly ? names.filter(n => guide.settings[n]?.auto) : redo ? names : missing;
     if (todo.length) {
       if (!ask || !guide) throw new CliError(notReady(resolve(path), todo));
-      const show = ask.show ? s => { out(s); ask.show(s); } : out;
-      await guidedSetup({ broker, missing: todo, ask, out: show, browser, fetchImpl, env });
+      await guidedSetup({ broker, missing: todo, ask, out, browser, fetchImpl, env });
     }
   } catch (e) { failed = e; throw e; }
   // The keys page says whether it worked, then goes away.
