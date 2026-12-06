@@ -2,10 +2,20 @@
 // `auto` settings are filled in by the guide's sign-in instead of asked for. `secret` answers are not shown on screen.
 import { schwabSignIn, SCHWAB_CALLBACK } from './schwab-signin.js';
 
+/**
+ * @typedef {{ label: string, where: string, secret?: boolean, multiline?: boolean, shortLived?: boolean }} AskedSetting
+ * @typedef {{ auto: true, shortLived?: boolean }} AutoSetting
+ * @typedef {AskedSetting | AutoSetting} Setting
+ * @typedef {{ name: string, where: string, steps: string[], note?: string, settings: Record<string, Setting>, signIn?: (opts: { values: Record<string, string | undefined>, ask: Ask, out: (line: string) => void, browser?: (url: string) => void, fetchImpl?: typeof fetch, missing?: string[] }) => Promise<Record<string, string>> }} Guide
+ * @typedef {{ (text: string, secret?: boolean, multiline?: boolean, meta?: { hint?: string, n?: number, total?: number, label?: string }): Promise<string>, guide?: (guide: { name: string, where: string, steps: string[], note?: string, logo?: string }) => void, show?: (line: string) => void, close?: (failure?: unknown) => Promise<void> | void }} Ask
+ */
+
+/** @param {string} label @param {string} where @param {boolean} [secret] @returns {AskedSetting} */
 const s = (label, where, secret = false) => ({ label, where, secret });
 // `auto` settings come from the guide's sign-in; on `setup` only the sign-in runs again when the rest is saved.
 const NO_WITHDRAW = 'Leave withdrawals off.';
 
+/** @type {Record<string, Guide>} */
 export const GUIDES = {
   schwab: {
     name: 'Charles Schwab', where: 'https://developer.schwab.com',
@@ -127,4 +137,5 @@ export const GUIDES = {
       GATE_MT5_BRIDGE_TOKEN: s('Bridge token (32+ characters)', 'Make up a long password. Start mt5_bridge.py with the same password as GATE_MT5_BRIDGE_TOKEN.', true) },
   },
 };
-GUIDES.ninjatrader = GUIDES.tradovate;
+const tradovate = GUIDES['tradovate'];
+if (tradovate) GUIDES['ninjatrader'] = tradovate;

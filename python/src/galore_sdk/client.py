@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from typing import Any, Dict, Iterable, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, Literal, Mapping, NewType, Optional, TypeGuard, TypedDict, TypeVar, cast
 
 DEFAULT_BASE_URL = "https://trygalore.com/api/sandbox"
 LIVE_MCP_URL = "https://connect.trygalore.com/mcp"
@@ -18,6 +18,49 @@ USER_AGENT = "galore-sdk-python/0.1.4"
 DISCLOSURE = "Existing connection. Limit orders only. Broker approvals remain in force. No guaranteed fill or autonomous stop protection."
 
 Json = Dict[str, Any]
+T = TypeVar("T")
+
+# NewType is the identity at runtime. A branded value is still a float or a str.
+Usd = NewType("Usd", float)
+Quantity = NewType("Quantity", float)
+Price = NewType("Price", float)
+Origin = NewType("Origin", str)
+ApiKey = NewType("ApiKey", str)
+
+
+class AllowedDecision(TypedDict):
+    kind: Literal["allowed"]
+
+
+class BlockedDecision(TypedDict):
+    kind: Literal["stopped", "held", "needs_person"]
+
+
+Decision = AllowedDecision | BlockedDecision
+
+
+def decision_of(value: object) -> Optional[Decision]:
+    """The practice check's decision string, as an object. Anything else is not allowed."""
+    if value == "allowed":
+        return {"kind": "allowed"}
+    if value == "stopped":
+        return {"kind": "stopped"}
+    if value == "held":
+        return {"kind": "held"}
+    if value == "needs_person":
+        return {"kind": "needs_person"}
+    return None
+
+
+def is_allowed(decision: Optional[Decision]) -> TypeGuard[AllowedDecision]:
+    return decision is not None and decision["kind"] == "allowed"
+
+
+def order_if_allowed(decision: Optional[Decision], send: Callable[[], T]) -> T:
+    """Runs send only for an allowed decision. The bot connector does not call this."""
+    if not is_allowed(decision):
+        raise GaloreError("This check did not allow the trade.")
+    return send()
 
 
 class GaloreError(Exception):
@@ -60,7 +103,7 @@ class Galore:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8")
             try:
-                return json.loads(raw)
+                return cast(Json, json.loads(raw))
             except ValueError:
                 raise GaloreError(f"Expected JSON from {self.base_url}, got: {raw[:200]}") from None
         except urllib.error.HTTPError as error:
@@ -135,18 +178,18 @@ def make_rules(
         "instruments": [symbol.upper() for symbol in instruments],
         "sides": list(sides),
         "timeInForce": list(time_in_force),
-        "maxQuantity": max_quantity,
-        "maxOrderUsd": max_order_usd,
-        "maxDailySubmittedUsd": max_daily_usd,
+        "maxQuantity": Quantity(max_quantity),
+        "maxOrderUsd": Usd(max_order_usd),
+        "maxDailySubmittedUsd": Usd(max_daily_usd),
         "maxOrdersPerDay": max_orders_per_day,
         "maxSnapshotAgeMs": 5000,
         "expiresAt": int((time.time() + days * 86400) * 1000),
         "disclosure": DISCLOSURE,
     }
     if confirm_above_usd is not None:
-        rules["confirmAboveUsd"] = confirm_above_usd
+        rules["confirmAboveUsd"] = Usd(confirm_above_usd)
     if max_position_usd is not None:
-        rules["maxPositionUsd"] = max_position_usd
+        rules["maxPositionUsd"] = Usd(max_position_usd)
     return rules
 
 
@@ -170,8 +213,8 @@ def make_order(
         "connectionId": connection_id,
         "instrument": instrument.upper(),
         "side": side,
-        "quantity": quantity,
-        "limitPrice": limit_price,
+        "quantity": Quantity(quantity),
+        "limitPrice": Price(limit_price),
         "orderType": "limit",
         "timeInForce": time_in_force,
         "validUntil": int((time.time() + valid_for_seconds) * 1000),
