@@ -54,6 +54,8 @@ test('A: the broker accepts while the rules change mid-send: report the accepted
   assert.equal(reply.ok, true);
   assert.equal(reply.result.orderId, 'X1');
   assert.match(reply.result.duringSend, /rules changed/);
+  // connect.trygalore.com parses replies with a strict schema: { session, id, ok, result?, error? (<= 500) }.
+  assert.deepEqual(Object.keys(reply).filter(k => !['session', 'id', 'ok', 'result', 'error'].includes(k)), []);
   assert.equal(JSON.parse(readFileSync(claimFile(dir, 'a1'), 'utf8')).result.result.orderId, 'X1');
 });
 
@@ -104,10 +106,20 @@ test('a submit that throws after hand-off is unknown, names the client order id,
   for (const reply of mine) {
     assert.equal(reply.ok, false);
     assert.match(reply.error, /socket hang up/);
-    assert.match(reply.error, /client order id e1 /);
+    assert.match(reply.error, /^Order e1 may already have been accepted\./);
     assert.doesNotMatch(reply.error, /No order was sent/);
   }
   assert.equal(await sentCount(file), 1);
+});
+
+test('an unknown-outcome error fits Galore\'s 300-character display with the id first', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sw-'));
+  const id = '3f2b8a3e-6c1d-4e5f-9a7b-2c4d6e8f0a1b';
+  const file = writeBot(dir, `async () => { throw new Error('x'.repeat(400)); }`);
+  const reply = (await drive(dir, file, () => ok('rules-1'), [[allowed(id)]])).find(r => r.id === id);
+  assert.ok(reply.error.length <= 300, String(reply.error.length));
+  assert.ok(reply.error.startsWith(`Order ${id} may already have been accepted.`));
+  assert.ok(reply.error.endsWith('before trading again.'));
 });
 
 test('a non-finite number in an accepted answer is recorded as accepted, sanitized', async () => {
@@ -134,7 +146,7 @@ test('only an InspectError from submit frees the request id; any other error is 
   const dir2 = mkdtempSync(join(tmpdir(), 'sw-'));
   const file2 = writeBot(dir2, `async () => { throw new Error('Unexpected order fields.'); }`);
   const r2 = (await drive(dir2, file2, () => ok('rules-1'), [[allowed('g2')]])).find(r => r.id === 'g2');
-  assert.match(r2.error, /client order id g2 /);
+  assert.match(r2.error, /^Order g2 may already have been accepted\./);
 });
 
 test('a revoked key on the rules route refuses before the claim, with a reply', async () => {

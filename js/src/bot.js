@@ -20,7 +20,11 @@ const REVOKED_BEFORE = 'This computer\'s key was revoked. No order was sent.';
 /** Why a send was stopped or flagged after the brokerage call started. */
 const DURING = { revoked: 'The key was revoked while the brokerage call was in flight.', changed: 'The rules changed while the brokerage call was in flight.', unconfirmed: 'Galore could not confirm the rules while the brokerage call was in flight.' };
 /** The brokerage call started, so the order may exist. Never say no order was sent. @param {string} id @param {string} why */
-const sendUnknown = (id, why) => `${why} The order may already have been accepted. Look it up at the brokerage by client order id ${id} before trading again.`;
+const sendUnknown = (id, why) => {
+  // Galore shows at most 300 characters of a bot error, so the id comes first and the cause is cut to fit.
+  const head = `Order ${id} may already have been accepted.`, tail = ' Look it up at the brokerage by this client order id before trading again.';
+  return `${head} ${why.slice(0, Math.max(0, 300 - head.length - tail.length - 1))}${tail}`;
+};
 /** Rules reads: per-read deadline, watcher interval, and the most a 429 can push the watcher back. */
 const RULES_READ_MS = 2500, WATCH_MS = 1000, WATCH_MAX_MS = 30000;
 

@@ -284,8 +284,8 @@ test('a rules change while the brokerage call is pending asks the bot to stop, a
   assert.equal((await import(pathToFileURL(file).href)).sentCount(), 0);
   const reply = replies.find(item => item.id === 'r');
   assert.equal(reply.ok, false);
-  assert.match(reply.error, /^The rules changed while the brokerage call was in flight\./);
-  assert.match(reply.error, /client order id r /);
+  assert.match(reply.error, /The rules changed while the brokerage call was in flight\./);
+  assert.match(reply.error, /^Order r may already have been accepted\./);
   assert.doesNotMatch(reply.error, /No order was sent/);
 });
 
