@@ -7,11 +7,11 @@ Your bot keeps its broker keys. Galore checks every trade against the limits you
 1. **Copy the sample for your broker** from this folder next to your bot (for example `schwab.mjs`, plus `_shared.mjs` and `_token.mjs`). Put your broker settings in your bot's environment (see the table).
 2. **Check your key.** Nothing is sent.
    ```sh
-   npx galore-sdk bot check ./schwab.mjs
+   npx -y github:mehek-builds/galore-sdk bot check ./schwab.mjs
    ```
 3. **Link it.** Approve this computer in your browser the first time, then keep the window open.
    ```sh
-   npx galore-sdk bot ./schwab.mjs
+   npx -y github:mehek-builds/galore-sdk bot ./schwab.mjs
    ```
 
 Then ask your AI to set rules for your broker in Galore and approve them. Ctrl+C unlinks the bot.
