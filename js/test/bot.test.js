@@ -39,7 +39,8 @@ test('links the bot, answers each request once, sends errors as one line, and un
   assert.match(connect.body.moduleHash, /^[a-f0-9]{64}$/);
   const replies = calls.filter(c => c.path === '/v1/bot/reply').map(c => c.body);
   assert.deepEqual(replies.find(r => r.id === 'r1'), { session: 's1', id: 'r1', ok: true, result: { ok: 1 } });
-  assert.deepEqual(replies.find(r => r.id === 'r2'), { session: 's1', id: 'r2', ok: false, error: 'broker said no' });
+  // The brokerage call started, so a throw is an unknown outcome, never "no order".
+  assert.deepEqual(replies.find(r => r.id === 'r2'), { session: 's1', id: 'r2', ok: false, error: 'The brokerage call failed (broker said no). The order may already have been accepted. Look it up at the brokerage by client order id r2 before trading again.' });
   assert.equal(globalThis.sent, 1);
   assert.ok(calls.some(c => c.path === '/v1/bot/disconnect'));
   assert.match(outs.join('\n'), /Linked: your Charles Schwab bot \(practice\)/);

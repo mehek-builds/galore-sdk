@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, existsSync, writeFileSync, mkdirSync, renameSync, lstatSync, linkSync, unlinkSync } from 'node:fs';
+import { readFileSync, realpathSync, existsSync, writeFileSync, mkdirSync, renameSync, linkSync, unlinkSync, openSync, closeSync, fstatSync, constants as fsConstants } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { resolve, basename, dirname, join } from 'node:path';
@@ -17,7 +17,20 @@ const NOT_ALLOWED = 'Galore did not allow this trade. No order was sent.';
 const RULES_CHANGED = 'The rules changed since this trade was allowed. No order was sent.';
 const RULES_UNCONFIRMED = 'Galore did not confirm the rules still in force. No order was sent.';
 const REVOKED_BEFORE = 'This computer\'s key was revoked. No order was sent.';
-const REVOKED_DURING = 'The key was revoked while the brokerage call was in flight. The order may already have been accepted.';
+/** Why a send was stopped or flagged after the brokerage call started. */
+const DURING = { revoked: 'The key was revoked while the brokerage call was in flight.', changed: 'The rules changed while the brokerage call was in flight.', unconfirmed: 'Galore could not confirm the rules while the brokerage call was in flight.' };
+/** The brokerage call started, so the order may exist. Never say no order was sent. @param {string} id @param {string} why */
+const sendUnknown = (id, why) => `${why} The order may already have been accepted. Look it up at the brokerage by client order id ${id} before trading again.`;
+/** Rules reads: per-read deadline, watcher interval, and the most a 429 can push the watcher back. */
+const RULES_READ_MS = 2500, WATCH_MS = 1000, WATCH_MAX_MS = 30000;
+
+/** Thrown by a bot's inspect step: the payload was refused before any brokerage call, so the request id may be retried. */
+export class InspectError extends Error {
+  /** @param {string} message */
+  constructor(message) { super(message); this.name = 'InspectError'; }
+}
+/** @param {unknown} e */
+const isInspectError = e => e instanceof InspectError || (e instanceof Error && e.name === 'InspectError');
 const NO_ID = 'This trade has no request id. No order was sent.';
 const IN_FLIGHT = 'This request is already in flight. No second order was sent.';
 
@@ -32,8 +45,23 @@ https://github.com/mehek-builds/galore-sdk/tree/main/bots`;
 const METHODS = ['snapshot', 'compile', 'inspect', 'review', 'submit', 'lookup', 'holdings', 'prices', 'setupCheck'];
 const REQUIRED = METHODS.slice(0, 6);
 const WORDS = { trading: 'can trade', signed_in: 'signed in (the broker does not say if this key can trade)', read_only: 'can only read. Make a key that can trade.', not_accepted: 'was not accepted. Check the key.', unknown: 'did not give a clear answer' };
-/** @param {number} ms */
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** @param {number} ms @param {AbortSignal} [signal] */
+const sleep = (ms, signal) => new Promise(resolve => {
+  if (signal?.aborted) { resolve(undefined); return; }
+  const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(undefined); };
+  const timer = setTimeout(done, ms);
+  signal?.addEventListener('abort', done, { once: true });
+});
+/** @param {Headers} headers */
+const retryAfterMs = headers => {
+  const seconds = Number(headers.get('retry-after') ?? 5);
+  return Math.min(Math.max(Number.isFinite(seconds) ? seconds * 1000 : 5000, WATCH_MS), WATCH_MAX_MS);
+};
+/** A brokerage answer is recorded even when it holds NaN, Infinity or something JSON cannot carry. @param {unknown} value @returns {unknown} */
+function sanitize(value) {
+  try { const text = JSON.stringify(value); return text === undefined ? null : JSON.parse(text); }
+  catch { return null; }
+}
 /** @param {unknown} e */
 const short = e => (e instanceof Error ? e.message : String(e)).split('\n')[0]?.slice(0, 300) ?? '';
 
@@ -83,7 +111,7 @@ export async function loadBot(path, opts = {}) {
   const source = await import(pathToFileURL(file).href);
   if (typeof source.createConnection !== 'function') throw new CliError('The module must export createConnection().');
   let bot;
-  try { bot = await source.createConnection(Object.freeze({ probeBrokerSetup })); }
+  try { bot = await source.createConnection(Object.freeze({ probeBrokerSetup, InspectError })); }
   catch (e) {
     const { missing } = settingsNeeded(readFileSync(file, 'utf8'), opts.env ?? process.env);
     if (/^Set [A-Z0-9_]+ in your bot's environment/.test(short(e)) && missing.length)
@@ -146,19 +174,21 @@ function claimSend(env, id) {
   const dir = sendsDir(env);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = sendFile(env, id);
-  /** @type {import('node:fs').Stats | null} */
-  let st = null;
-  try { st = lstatSync(file); } catch (error) {
+  // One open with O_NOFOLLOW: no gap between checking the path and reading it.
+  let fd = -1;
+  try { fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); } catch (error) {
     const code = isRecord(error) ? error['code'] : undefined;
+    if (code === 'ELOOP' || code === 'EMLINK') return { fresh: false, result: { ok: false, error: 'The saved trade result is a symlink. No order was sent.' } };
     if (code !== 'ENOENT') throw error;
   }
-  if (st?.isSymbolicLink()) return { fresh: false, result: { ok: false, error: 'The saved trade result is a symlink. No order was sent.' } };
-  if (st && !st.isFile()) return { fresh: false, result: { ok: false, error: 'The saved trade result is not a file. No order was sent.' } };
-  if (st?.isFile()) {
-    /** @type {unknown} */
-    let saved;
-    try { saved = JSON.parse(readFileSync(file, 'utf8')); } catch { saved = {}; }
-    return { fresh: false, result: replaySend(saved, id) ?? { ok: false, error: IN_FLIGHT } };
+  if (fd !== -1) {
+    try {
+      if (!fstatSync(fd).isFile()) return { fresh: false, result: { ok: false, error: 'The saved trade result is not a file. No order was sent.' } };
+      /** @type {unknown} */
+      let saved;
+      try { saved = JSON.parse(readFileSync(fd, 'utf8')); } catch { saved = {}; }
+      return { fresh: false, result: replaySend(saved, id) ?? { ok: false, error: IN_FLIGHT } };
+    } finally { closeSync(fd); }
   }
   const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   writeFileSync(temp, JSON.stringify({ id, state: 'claimed' }) + '\n', { flag: 'wx', mode: 0o600 });
@@ -221,7 +251,7 @@ async function answer(bot, req) {
 
 /**
  * @param {string[]} argv
- * @param {{ env?: NodeJS.ProcessEnv, out?: (line: string) => void, err?: (line: string) => void, fetchImpl?: typeof fetch, wait?: (ms: number) => Promise<unknown>, signal?: AbortSignal, base?: string, login?: typeof runLive, ask?: import('./bot/guides.js').Ask | 'auto' | null, browser?: (url: string) => void }} [options]
+ * @param {{ env?: NodeJS.ProcessEnv, out?: (line: string) => void, err?: (line: string) => void, fetchImpl?: typeof fetch, wait?: (ms: number, signal?: AbortSignal) => Promise<unknown>, signal?: AbortSignal, base?: string, login?: typeof runLive, ask?: import('./bot/guides.js').Ask | 'auto' | null, browser?: (url: string) => void }} [options]
  * @returns {Promise<number>}
  */
 export async function runBot(argv, { env = process.env, out = s => { process.stdout.write(s + '\n'); }, err = s => { process.stderr.write(s + '\n'); }, fetchImpl = fetch, wait = sleep, signal, base, login = runLive, ask = 'auto', browser = openBrowser } = {}) {
@@ -267,16 +297,27 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
   let revoked = false;
   const noteRevoke = () => { revoked = true; calls.abort(); };
 
-  /** @param {unknown} at */
-  async function rulesHash(at) {
-    const r = await post('/v1/bot/rules', { session: at });
-    if (r.status === 401) { noteRevoke(); throw new CliError('This computer\'s key was revoked. Run: galore login'); }
-    if (r.status !== 200 || !sameContract(r.value) || !isRecord(r.value) || typeof r.value['rulesHash'] !== 'string') return null;
-    return r.value['rulesHash'];
-  }
+  /**
+   * One rules read with a deadline. Never throws: anything but a matching hash means not confirmed.
+   * @type {(at: unknown, signal?: AbortSignal) => Promise<{ kind: 'hash', hash: string } | { kind: 'revoked' } | { kind: 'unconfirmed' } | { kind: 'busy', retryMs: number }>}
+   */
+  const readRules = async (/** @type {unknown} */ at, /** @type {AbortSignal | undefined} */ signal) => {
+    let r;
+    try { r = await request(base, '/v1/bot/rules', { method: 'POST', body: { session: at }, key, fetchImpl, timeoutMs: RULES_READ_MS, ...(signal ? { signal } : {}) }); }
+    catch { return { kind: 'unconfirmed' }; }
+    if (r.status === 401) { noteRevoke(); return { kind: 'revoked' }; }
+    if (r.status === 429) return { kind: 'busy', retryMs: retryAfterMs(r.headers) };
+    if (r.status !== 200 || !sameContract(r.value) || !isRecord(r.value) || typeof r.value['rulesHash'] !== 'string') return { kind: 'unconfirmed' };
+    return { kind: 'hash', hash: r.value['rulesHash'] };
+  };
+  /** Before the brokerage call: the refusal for this read, or null to go ahead. @param {Awaited<ReturnType<typeof readRules>>} read @param {unknown} want */
+  const refusal = (read, want) => read.kind === 'revoked' || revoked || calls.signal.aborted ? REVOKED_BEFORE
+    : read.kind !== 'hash' ? RULES_UNCONFIRMED : read.hash !== want ? RULES_CHANGED : null;
 
   /**
    * Submit only for an allowed decision whose rules hash still matches.
+   * Before the brokerage call starts, any doubt refuses and frees the request id.
+   * After it starts, the answer is reported as given, and a failure is reported as unknown.
    * @param {import('./brands.js').BotAsk} req
    * @param {unknown} at
    */
@@ -286,73 +327,84 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
     const decision = decisionOf(req.decision);
     if (!isAllowed(decision)) return { ok: false, error: NOT_ALLOWED };
     if (revoked || calls.signal.aborted) return { ok: false, error: REVOKED_BEFORE };
-    const fresh = await rulesHash(at);
-    if (revoked || calls.signal.aborted) return { ok: false, error: REVOKED_BEFORE };
-    if (fresh === null) return { ok: false, error: RULES_UNCONFIRMED };
-    if (fresh !== req.rulesHash) return { ok: false, error: RULES_CHANGED };
+    const first = refusal(await readRules(at), req.rulesHash);
+    if (first) return { ok: false, error: first };
     const claim = claimSend(env, id);
     if (!claim.fresh) return claim.result;
-    if (revoked || calls.signal.aborted) {
-      const refused = { ok: false, error: REVOKED_BEFORE };
-      completeSend(claim.file, id, refused);
-      return refused;
-    }
     const fn = bot['submit'];
     if (typeof fn !== 'function') {
       const missing = { ok: false, error: 'This bot has no submit().' };
       completeSend(claim.file, id, missing);
       return missing;
     }
-    const again = await rulesHash(at);
-    if (revoked || calls.signal.aborted) {
-      const refused = { ok: false, error: REVOKED_BEFORE };
-      releaseClaim(claim.file);
-      return refused;
-    }
-    if (again !== req.rulesHash) {
-      releaseClaim(claim.file);
-      return { ok: false, error: again === null ? RULES_UNCONFIRMED : RULES_CHANGED };
-    }
-    const args = stampClientId(Array.isArray(req.args) ? req.args : [], id);
+    /** @type {'' | keyof typeof DURING} */
+    let stopReason = '';
     const sendCtl = new AbortController();
-    const stopSend = () => sendCtl.abort();
-    calls.signal.addEventListener('abort', stopSend, { once: true });
-    let stopWatch = false;
-    void (async () => {
-      while (!stopWatch && !sendCtl.signal.aborted) {
-        await wait(200);
-        if (stopWatch || sendCtl.signal.aborted) return;
-        try {
-          const live = await rulesHash(at);
-          if (live !== req.rulesHash) stopSend();
-        } catch (error) {
-          if (error instanceof CliError) stopSend();
-        }
+    const watchCtl = new AbortController();
+    /** @param {keyof typeof DURING} reason */
+    const stopSend = reason => { if (!stopReason) stopReason = reason; sendCtl.abort(); };
+    const onRevoke = () => stopSend('revoked');
+    let handed = false;
+    /** Ask the bot to stop before its brokerage call. It cannot unsend one already made. */
+    const watch = async () => {
+      let delay = WATCH_MS;
+      while (!watchCtl.signal.aborted && !sendCtl.signal.aborted) {
+        await wait(delay, watchCtl.signal);
+        if (watchCtl.signal.aborted || sendCtl.signal.aborted) return;
+        const read = await readRules(at, watchCtl.signal);
+        if (watchCtl.signal.aborted) return;
+        if (read.kind === 'revoked') { stopSend('revoked'); return; }
+        if (read.kind === 'busy') { delay = Math.min(Math.max(read.retryMs, delay * 2), WATCH_MAX_MS); continue; }
+        if (read.kind === 'unconfirmed') { stopSend('unconfirmed'); return; }
+        if (read.hash !== req.rulesHash) { stopSend('changed'); return; }
+        delay = WATCH_MS;
       }
-    })();
+    };
     try {
-      const value = await orderIfAllowed(decision, () => fn(...args, { signal: sendCtl.signal, clientOrderId: id }));
-      const done = revoked || calls.signal.aborted || sendCtl.signal.aborted
-        ? { ok: false, error: revoked || calls.signal.aborted ? REVOKED_DURING : RULES_CHANGED }
-        : value === undefined ? { ok: true, result: null } : { ok: true, result: JSON.parse(JSON.stringify(value, (key, item) => {
-          if (typeof item === 'number' && !Number.isFinite(item)) throw new Error(`The answer had a non-finite number${key ? ` (${key})` : ''}.`);
-          return item;
-        })) };
+      if (revoked || calls.signal.aborted) {
+        releaseClaim(claim.file);
+        return { ok: false, error: REVOKED_BEFORE };
+      }
+      const args = stampClientId(Array.isArray(req.args) ? req.args : [], id);
+      const inspect = bot['inspect'];
+      try { if (typeof inspect === 'function') await inspect(args[0]); }
+      catch (error) {
+        releaseClaim(claim.file);
+        return { ok: false, error: short(error) };
+      }
+      const again = refusal(await readRules(at), req.rulesHash);
+      if (again) {
+        releaseClaim(claim.file);
+        return { ok: false, error: again };
+      }
+      calls.signal.addEventListener('abort', onRevoke, { once: true });
+      void watch().catch(() => {});
+      let value;
+      try {
+        value = await orderIfAllowed(decision, () => { handed = true; return fn(...args, { signal: sendCtl.signal, clientOrderId: id }); });
+      } catch (error) {
+        if (!handed || isInspectError(error)) {
+          releaseClaim(claim.file);
+          return { ok: false, error: short(error) };
+        }
+        const why = stopReason ? DURING[stopReason] : revoked ? DURING.revoked : `The brokerage call failed (${short(error)}).`;
+        const unknown = { ok: false, error: sendUnknown(id, why) };
+        completeSend(claim.file, id, unknown);
+        return unknown;
+      }
+      const reason = stopReason || (revoked ? 'revoked' : '');
+      const answer = sanitize(value);
+      const flagged = !reason ? answer : isRecord(answer) ? { ...answer, duringSend: DURING[reason] } : { value: answer, duringSend: DURING[reason] };
+      const done = { ok: true, result: flagged };
       completeSend(claim.file, id, done);
       return done;
     } catch (error) {
-      const text = short(error);
-      if (/Unexpected .* fields/.test(text)) {
-        releaseClaim(claim.file);
-        return { ok: false, error: text };
-      }
-      const aborted = revoked || calls.signal.aborted || sendCtl.signal.aborted || (error instanceof Error && error.name === 'AbortError');
-      const done = { ok: false, error: aborted ? (revoked || calls.signal.aborted ? REVOKED_DURING : RULES_CHANGED) : text };
-      completeSend(claim.file, id, done);
-      return done;
+      if (handed) throw error;
+      releaseClaim(claim.file);
+      return { ok: false, error: short(error) };
     } finally {
-      stopWatch = true;
-      calls.signal.removeEventListener('abort', stopSend);
+      watchCtl.abort();
+      calls.signal.removeEventListener('abort', onRevoke);
     }
   }
 

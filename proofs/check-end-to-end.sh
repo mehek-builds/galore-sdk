@@ -8,7 +8,7 @@ if [ ! -f "$jar" ]; then
   curl -fsSL -o "$jar" "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 fi
 node proofs/check-end-to-end.mjs || exit 1
-for inv in TypeOK RulesInForce OneOrder NoSendAfterAck NoSendOnSkew; do
+for inv in TypeOK RulesInForce OneOrder NoSendAfterAck NoSendOnSkew NoFalseNotSent SentReported WindowReported; do
   cfg="proofs/tla/.check-$inv.cfg"
   cat > "$cfg" <<EOF
 SPECIFICATION Spec
@@ -30,4 +30,20 @@ EOF
     exit 1
   }
 done
+[ "$1" = "--mutants" ] || exit 0
+# Each mutant reintroduces one bug; TLC must find the named invariant violated.
+mutant() {
+  name=$1 inv=$2 expr=$3
+  mkdir -p proofs/tla/.mutant
+  sed "$expr" proofs/tla/EndToEnd.tla > proofs/tla/.mutant/EndToEnd.tla
+  cmp -s proofs/tla/EndToEnd.tla proofs/tla/.mutant/EndToEnd.tla && { echo "mutant $name did not change the spec" >&2; exit 1; }
+  printf 'SPECIFICATION Spec\nCONSTRAINT Bound\nINVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$inv" > proofs/tla/.mutant/m.cfg
+  out=$(cd proofs/tla/.mutant && java -XX:+UseParallelGC -cp ../.tlc/tla2tools-1.8.0.jar tlc2.TLC -workers 1 -config m.cfg EndToEnd.tla 2>&1) || true
+  rm -rf proofs/tla/.mutant
+  printf '%s\n' "$out" | grep -q "Invariant $inv is violated" || { echo "mutant $name was not caught by $inv" >&2; exit 1; }
+  echo "mutant $name: caught by $inv"
+}
+mutant handoff-after-401 NoSendAfterAck '/^HandOff(ag) ==/,/^$/{/~acked/d;}'
+mutant abort-after-handoff NoFalseNotSent '/^AbortSubmit(ag) ==/,/^$/s/phase\[ag\] = "inflight"/phase[ag] \\in {"inflight", "committed"}/'
+mutant unflagged-window WindowReported '/^FinishCommitted(ag) ==/,/^$/s/IF Fresh \/\\ ~acked THEN "ok" ELSE "okFlagged"/"ok"/'
 exit 0

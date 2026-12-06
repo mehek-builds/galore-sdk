@@ -214,7 +214,16 @@ test('a stored result for a different id is not replayed', async () => {
 
 test('an inspect failure does not retire the request id', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'galore-inv-'));
-  const file = writeBot(dir, { submit: 'async () => { globalThis.tries = (globalThis.tries ?? 0) + 1; if (globalThis.tries === 1) throw new Error("Unexpected Hyperliquid order fields."); sent += 1; }' });
+  const file = join(dir, 'bot.mjs');
+  writeFileSync(file, `let sent = 0;
+export const sentCount = () => sent;
+export async function createConnection() {
+  return { venue: 'Test', accountId: 'a', environment: 'paper',
+    snapshot: async () => ({}), compile: async () => ({}), review: async () => ({ ok: true, message: '' }),
+    inspect: () => { globalThis.tries = (globalThis.tries ?? 0) + 1; if (globalThis.tries === 1) throw new Error('Unexpected Hyperliquid order fields.'); return {}; },
+    submit: async () => { sent += 1; }, lookup: async () => ({}),
+    setupCheck: async () => ({ writeAccess: 'trading', problems: [] }) };
+}`);
   const stop = new AbortController();
   let polls = 0;
   globalThis.tries = 0;
@@ -241,7 +250,7 @@ test('an inspect failure does not retire the request id', async () => {
   assert.equal((await import(pathToFileURL(file).href)).sentCount(), 1);
 });
 
-test('a rules change while the brokerage call is pending aborts it', async () => {
+test('a rules change while the brokerage call is pending asks the bot to stop, and the reply never claims no order', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'galore-inv-'));
   const file = writeBot(dir, { submit: `async (_payload, gate) => {
     await new Promise((resolve, reject) => {
@@ -273,7 +282,11 @@ test('a rules change while the brokerage call is pending aborts it', async () =>
     }),
   });
   assert.equal((await import(pathToFileURL(file).href)).sentCount(), 0);
-  assert.equal(replies.find(item => item.id === 'r').error, 'The rules changed since this trade was allowed. No order was sent.');
+  const reply = replies.find(item => item.id === 'r');
+  assert.equal(reply.ok, false);
+  assert.match(reply.error, /^The rules changed while the brokerage call was in flight\./);
+  assert.match(reply.error, /client order id r /);
+  assert.doesNotMatch(reply.error, /No order was sent/);
 });
 
 test('a lost reply is not retried by the connector', async () => {

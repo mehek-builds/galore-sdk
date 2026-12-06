@@ -46,4 +46,4 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: chmod +x proofs/check-end-to-end.sh
-      - run: proofs/check-end-to-end.sh
+      - run: proofs/check-end-to-end.sh --mutants

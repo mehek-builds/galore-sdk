@@ -96,10 +96,10 @@ export function apiKey(env, base) {
 /**
  * @param {string} base
  * @param {string} path
- * @param {{ method?: string, body?: unknown, key?: string, fetchImpl?: typeof fetch }} [options]
+ * @param {{ method?: string, body?: unknown, key?: string, fetchImpl?: typeof fetch, timeoutMs?: number, signal?: AbortSignal }} [options]
  * @returns {Promise<{ status: number, headers: Headers, value: unknown }>}
  */
-export async function request(base, path, { method = 'GET', body, key, fetchImpl = fetch } = {}) {
+export async function request(base, path, { method = 'GET', body, key, fetchImpl = fetch, timeoutMs, signal } = {}) {
   /** @type {Record<string, string>} */
   const headers = { accept: 'application/json', 'user-agent': `galore-sdk-cli/${VERSION}` };
   if (body !== undefined) headers['content-type'] = 'application/json';
@@ -110,8 +110,30 @@ export async function request(base, path, { method = 'GET', body, key, fetchImpl
     if (typeof value === 'number' && !Number.isFinite(value)) throw new CliError(`${key || 'value'} must be a finite number`);
     return value;
   });
-  const res = await fetchImpl(base + path, init);
-  const text = await res.text();
+  let res, text;
+  if (timeoutMs === undefined && signal === undefined) {
+    res = await fetchImpl(base + path, init);
+    text = await res.text();
+  } else {
+    // A deadline that holds even when fetchImpl ignores the signal.
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort(signal?.reason);
+    if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => ctl.abort(Object.assign(new Error(`${base}${path} did not answer within ${timeoutMs} ms.`), { name: 'TimeoutError' })), timeoutMs);
+    /** @type {Promise<never>} */
+    const gone = new Promise((_resolve, reject) => {
+      const fail = () => reject(ctl.signal.reason instanceof Error ? ctl.signal.reason : new Error('The request was aborted.'));
+      if (ctl.signal.aborted) fail(); else ctl.signal.addEventListener('abort', fail, { once: true });
+    });
+    gone.catch(() => {});
+    try {
+      res = await Promise.race([fetchImpl(base + path, { ...init, signal: ctl.signal }), gone]);
+      text = await Promise.race([res.text(), gone]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
   /** @type {unknown} */
   let value; try { value = text ? JSON.parse(text) : null; } catch { throw new CliError(`${base}${path} did not answer with JSON (HTTP ${res.status}). Check the URL or your network.`); }
   return { status: res.status, headers: res.headers, value };
