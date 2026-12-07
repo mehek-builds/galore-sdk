@@ -52,7 +52,7 @@ export function localGatewayFetch(url, init = {}) {
 
 /** The toolkit `galore bot` passes in. */
 export function requireToolkit(galore) {
-  if (typeof galore?.probeBrokerSetup !== 'function') throw new Error('Start this module with: npx -y github:mehek-builds/galore-sdk bot <this file>');
+  if (typeof galore?.probeBrokerSetup !== 'function') throw new Error('Start this module with: npx -y galore-sdk bot <this file>');
   return galore;
 }
 
