@@ -45,7 +45,7 @@ Add `https://connect.trygalore.com/mcp` to your AI as an MCP connector and sign 
 Your bot keeps its broker keys; Galore checks each trade first. Samples for Schwab, Webull, Kraken, Coinbase and more: [bots/](bots/).
 
 ```bash
-npx -y github:mehek-builds/galore-sdk bot ./schwab.mjs
+npx -y galore-sdk bot ./schwab.mjs
 ```
 
 ## Pricing
