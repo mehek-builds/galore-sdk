@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import { apiKeyBrand, isRecord, originBrand } from './brands.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 export const DEFAULT_ORIGIN = 'https://connect.trygalore.com';
 export const LIVE_COMMANDS = ['login', 'logout', 'whoami', 'tools', 'call', 'openapi'];
 export const LIVE_HELP = `Live API (your Galore account, connect.trygalore.com):

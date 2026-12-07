@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "galore-sdk"
-version = "0.1.4"
+version = "0.2.0"
 description = "Galore AI trading guardrails API for Python (trygalore.com): check every AI agent trade against a person's rules before it reaches the brokerage. Hosted practice API, no key."
 readme = "README.md"
 requires-python = ">=3.9"

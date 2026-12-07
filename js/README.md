@@ -27,6 +27,11 @@ const rules = makeRules({
 const order = makeOrder({ instrument: 'AAPL', side: 'buy', quantity: 2, limitPrice: 190 });
 const result = await galore.check('my-trading-agent', rules, order);
 
+// A market order in dollars: leave out limitPrice, size it with notionalUsd. Live, Galore prices it from the
+// brokerage's quote; on the practice API, pass the current price so it can be checked (with a 1% price cap).
+const market = makeOrder({ instrument: 'AAPL', side: 'buy', notionalUsd: 500 });
+await galore.check('my-trading-agent', rules, market, { marketPrice: 190 });
+
 console.log(result.decision);         // allowed | stopped | held | needs_person
 for (const check of result.checks) console.log(check.rule, check.passed, check.detail);
 ```
@@ -36,7 +41,8 @@ for (const check of result.checks) console.log(check.rule, check.passed, check.d
 The package installs a `galore` command (also `galore-sdk`).
 
 ```bash
-npx galore-sdk check --symbol AAPL --qty 2 --price 190   # practice API, no key
+npx galore-sdk check --symbol AAPL --qty 2 --price 190           # practice API, no key: a limit order
+npx galore-sdk check --symbol AAPL --usd 500 --market-price 190   # a market order in dollars
 
 npx galore-sdk login       # your live account: approve a new API key in your browser (self-serve, no sales call)
 npx galore-sdk whoami      # which Galore account the key belongs to
