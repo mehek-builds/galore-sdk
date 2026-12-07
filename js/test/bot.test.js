@@ -26,11 +26,12 @@ test('links the bot, answers each request once, sends errors as one line, and un
   const fetchImpl = async (url, init) => {
     const path = url.slice(BASE.length), body = init.body ? JSON.parse(init.body) : undefined; calls.push({ path, body, auth: init.headers.authorization });
     const json = (status, v) => new Response(JSON.stringify(v), { status });
-    if (path === '/v1/bot/connect') return json(200, { connection_id: 'bot_1', session: 's1' });
-    if (path === '/v1/bot/next') { polls++; if (polls === 1) return json(200, { requests: [{ id: 'r1', method: 'snapshot', args: [] }, { id: 'r2', method: 'submit', args: [{}] }] }); stop.abort(); return json(200, { requests: [] }); }
+    if (path === '/v1/bot/connect') return json(200, { contractVersion: 1, connection_id: 'bot_1', session: 's1' });
+    if (path === '/v1/bot/rules') return json(200, { contractVersion: 1, rulesHash: 'rules-1' });
+    if (path === '/v1/bot/next') { polls++; if (polls === 1) return json(200, { contractVersion: 1, requests: [{ id: 'r1', method: 'snapshot', args: [] }, { id: 'r2', method: 'submit', args: [{}], decision: 'allowed', rulesHash: 'rules-1' }] }); stop.abort(); return json(200, { contractVersion: 1, requests: [] }); }
     return json(200, { accepted: true, disconnected: true });
   };
-  const code = await runBot([file], { env: { GALORE_API_KEY: 'k' }, fetchImpl, out: s => outs.push(s), err: () => {}, signal: stop.signal, wait: async () => {} });
+  const code = await runBot([file], { env: { GALORE_API_KEY: 'k', XDG_CONFIG_HOME: dir }, fetchImpl, out: s => outs.push(s), err: () => {}, signal: stop.signal, wait: async () => {} });
   assert.equal(code, 0);
   const connect = calls.find(c => c.path === '/v1/bot/connect');
   assert.equal(connect.auth, 'Bearer k');
@@ -38,7 +39,8 @@ test('links the bot, answers each request once, sends errors as one line, and un
   assert.match(connect.body.moduleHash, /^[a-f0-9]{64}$/);
   const replies = calls.filter(c => c.path === '/v1/bot/reply').map(c => c.body);
   assert.deepEqual(replies.find(r => r.id === 'r1'), { session: 's1', id: 'r1', ok: true, result: { ok: 1 } });
-  assert.deepEqual(replies.find(r => r.id === 'r2'), { session: 's1', id: 'r2', ok: false, error: 'broker said no' });
+  // The brokerage call started, so a throw is an unknown outcome, never "no order".
+  assert.deepEqual(replies.find(r => r.id === 'r2'), { session: 's1', id: 'r2', ok: false, error: 'Order r2 may already have been accepted. The brokerage call failed (broker said no). Look it up at the brokerage by this client order id before trading again.' });
   assert.equal(globalThis.sent, 1);
   assert.ok(calls.some(c => c.path === '/v1/bot/disconnect'));
   assert.match(outs.join('\n'), /Linked: your Charles Schwab bot \(practice\)/);

@@ -401,13 +401,13 @@ export function polymarketTrading({ request, clob, gamma, data, signer, signerAd
      * Journals the order hash, then sends the order once. A refusal Polymarket documents as final means nothing was
      * placed; any other answer is unclear, and Galore finds the order by its hash instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       inspect(payload);
       const hash = await verified(payload), galoreId = payload.galoreId;
       if (journal.find(galoreId).length) throw new Error('This order was already sent once. Galore will look it up by its id; it is never sent twice.');
       journal.claim(galoreId);
       journal.record({ galoreId, orderId: hash, tokenId: payload.body.order.tokenId, side: payload.body.order.side, at: now() });
-      const r = await request('POST', '/order', { body: payload.body }), b = obj(r.body);
+      const r = await request('POST', '/order', { signal: gate?.signal, body: payload.body }), b = obj(r.body);
       if (r.status === 200 && b.success === true && (b.errorMsg === undefined || b.errorMsg === '') && typeof b.orderID === 'string' && ['live', 'matched', 'delayed', 'unmatched'].includes(b.status)) {
         if (!same(b.orderID, hash)) throw new Error(`Polymarket answered with an order id Galore didn't expect (${b.orderID.slice(0, 80)}). Galore will look the order up; it is never sent twice.`);
         return { state: 'accepted', orderId: hash, filledQuantity: 0, averageFillPrice: null, message: b.status === 'delayed' ? 'Polymarket accepted the order; matching is briefly delayed on this market.' : 'Polymarket accepted the order.' };

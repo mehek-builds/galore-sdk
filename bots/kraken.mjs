@@ -187,10 +187,10 @@ export function krakenTrading({ request, pub, accountId, now = Date.now }) {
      * Places the order once. A clear refusal means nothing was placed; any other answer is unknown, and Galore finds
      * the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       inspect(payload);
       let r;
-      try { r = await request('POST', '/0/private/AddOrder', { body: payload, notAfter: Date.now() + SEND_WAIT_MS }); }
+      try { r = await request('POST', '/0/private/AddOrder', { body: payload, notAfter: Date.now() + SEND_WAIT_MS, signal: gate?.signal }); }
       catch (e) { if (e instanceof KrakenNotSent) return { state: 'rejected', filledQuantity: 0, averageFillPrice: null, message: `${e.message} Nothing was placed.` }; throw e; }
       const errors = errorsOf(r);
       const txid = obj(obj(r.body).result).txid;

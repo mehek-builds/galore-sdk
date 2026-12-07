@@ -122,10 +122,10 @@ export type CheckDecision = AllowedDecision | BlockedDecision;
 export function decisionOf(value: unknown): CheckDecision | null;
 export function isAllowed(decision: CheckDecision | null): decision is AllowedDecision;
 /**
- * Runs `send` only when the decision is allowed. The bot connector does not call this.
- * A request from /v1/bot/next is not an AllowedDecision, so it cannot be passed here.
+ * Runs `send` only for an allowed decision. A BotAsk, or a stopped, held, or
+ * needs_person decision, is not an AllowedDecision, so it cannot be passed here.
  */
-export function orderIfAllowed<T>(decision: CheckDecision | null, send: () => T): T;
+export function orderIfAllowed<T>(decision: AllowedDecision, send: () => T): T;
 
 export type WriteAccess = 'trading' | 'read_only' | 'not_accepted' | 'signed_in' | 'unknown';
 export type TradingProbe = { readonly writeAccess: 'trading'; readonly problems: readonly string[] };

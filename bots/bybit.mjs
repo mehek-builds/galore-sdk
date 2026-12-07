@@ -200,9 +200,9 @@ export function bybitTrading({ request, pub, accountId, environment: mode = 'pap
      * Places the order once. A refusal Bybit documents as nothing placed is final; any other answer is unknown, and
      * Galore finds the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       inspect(payload);
-      const r = await request('POST', '/v5/order/create', { body: payload }), b = obj(r.body), res = obj(b.result);
+      const r = await request('POST', '/v5/order/create', { signal: gate?.signal, body: payload }), b = obj(r.body), res = obj(b.result);
       if (r.status === 200 && b.retCode === 0 && typeof res.orderId === 'string' && res.orderId !== '' && res.orderLinkId === payload.orderLinkId)
         return { state: 'accepted', orderId: res.orderId, filledQuantity: 0, averageFillPrice: null, message: 'Bybit accepted the order.' };
       if ((r.status === 200 || r.status === 401) && SURE_CODES.has(b.retCode)) return { state: 'rejected', filledQuantity: 0, averageFillPrice: null, message: `Bybit refused the order: ${b.retCode} ${String(b.retMsg ?? '').slice(0, 300)}.` };

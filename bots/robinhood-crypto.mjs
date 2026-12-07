@@ -223,9 +223,9 @@ export function robinhoodTrading({ request, accountId, now = Date.now }) {
      * Places the order once. A clear refusal means nothing was placed; any other answer is unknown, and Galore finds
      * the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       const order = inspect(payload), { account_number, ...body } = payload;
-      const r = await request('POST', '/api/v2/crypto/trading/orders/', { query: { account_number }, body }), b = obj(r.body), errors = errorsOf(b);
+      const r = await request('POST', '/api/v2/crypto/trading/orders/', { signal: gate?.signal, query: { account_number }, body }), b = obj(r.body), errors = errorsOf(b);
       if ((r.status === 201 || r.status === 200) && typeof b.id === 'string' && b.id) {
         if (hexOf(b.client_order_id) !== order.clientOrderId.slice(7)) throw new Error('Robinhood answered with an order for a different id. Galore will look the order up by its id; it is never sent twice.');
         return { state: 'accepted', orderId: b.id, filledQuantity: 0, averageFillPrice: null, message: 'Robinhood accepted the order.' };

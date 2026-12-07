@@ -47,7 +47,7 @@ for (const access of ['read_only', 'not_accepted']) {
     wait: async () => { waits += 1; if (waits > 2) stop.abort(); },
     fetchImpl: async (url) => {
       const path = url.slice(base.length);
-      if (path === '/v1/bot/connect') return json(200, { session: 's1' });
+      if (path === '/v1/bot/connect') return json(200, { session: 's1', contractVersion: 1 });
       if (path === '/v1/bot/next') return json(401, { message: 'revoked' });
       return json(200, {});
     },

@@ -264,9 +264,9 @@ export function ibkrTrading({ request, accountId, environment, now = Date.now, p
      * answered, and Galore never answers it), means nothing was placed; any other answer is unknown, and Galore finds
      * the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       inspect(payload);
-      const r = await request('POST', `/iserver/account/${acct}/orders`, { body: { orders: [payload] } }), list = Array.isArray(r.body) ? r.body.map(obj) : null;
+      const r = await request('POST', `/iserver/account/${acct}/orders`, { signal: gate?.signal, body: { orders: [payload] } }), list = Array.isArray(r.body) ? r.body.map(obj) : null;
       if (r.status === 200 && list?.length === 1 && typeof list[0].order_id === 'string' && /^\d+$/.test(list[0].order_id))
         return { state: 'accepted', orderId: list[0].order_id, filledQuantity: 0, averageFillPrice: null, message: `Interactive Brokers accepted the order (${String(list[0].order_status ?? 'sent').slice(0, 40)}).` };
       if (r.status === 200 && list?.length === 1 && typeof list[0].id === 'string' && Array.isArray(list[0].messageIds) && list[0].order_id === undefined) {

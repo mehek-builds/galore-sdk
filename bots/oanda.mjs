@@ -200,9 +200,9 @@ export function oandaTrading({ request, accountId, environment: mode, allowNonUs
      * Places the order once. OANDA's 400 means the order request was invalid and nothing was created; any other
      * answer that isn't a clear creation is unknown, and Galore reads the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       const order = inspect(payload);
-      const r = await request('POST', `${path}/orders`, { body: payload }), b = obj(r.body);
+      const r = await request('POST', `${path}/orders`, { signal: gate?.signal, body: payload }), b = obj(r.body);
       if (r.status === 201) {
         const created = obj(b.orderCreateTransaction), fill = obj(b.orderFillTransaction), cancel = obj(b.orderCancelTransaction), id = String(created.id ?? '');
         if (/^\d+$/.test(id) && created.type === 'LIMIT_ORDER') {

@@ -290,9 +290,9 @@ export function tradovateTrading({ request, accountId, mode = 'paper', now = Dat
      * Places the order once. Only a plainly pre-trade failureReason means nothing was placed; any other answer is
      * unknown, and Galore finds the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       inspect(payload);
-      const r = await request('POST', '/order/placeorder', { body: payload }), d = obj(r.body);
+      const r = await request('POST', '/order/placeorder', { signal: gate?.signal, body: payload }), d = obj(r.body);
       const failed = d.failureReason !== undefined && d.failureReason !== 'Success';
       if (r.status === 200 && !failed && !d.failureText && Number.isSafeInteger(d.orderId) && d.orderId > 0)
         return { state: 'accepted', orderId: String(d.orderId), filledQuantity: 0, averageFillPrice: null, message: 'Tradovate accepted the order.' };

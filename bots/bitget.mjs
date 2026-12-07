@@ -220,11 +220,11 @@ export function bitgetTrading({ request, accountId, environment: mode, dollarQuo
      * Places the order once. A clear refusal means nothing was placed; any other answer is unknown, and Galore finds
      * the order by its client id instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       const order = inspect(payload);
       // Only a symbol this connection read and counts in dollars is ever sent.
       if (!dollars.has(symbols.get(order.instrument)?.quote)) throw new Error(`Galore hasn't checked ${order.instrument} in dollars on this connection. No order was sent.`);
-      const r = await request('POST', '/api/v2/spot/trade/place-order', { body: payload }), b = obj(r.body), d = obj(b.data), code = String(b.code ?? '');
+      const r = await request('POST', '/api/v2/spot/trade/place-order', { signal: gate?.signal, body: payload }), b = obj(r.body), d = obj(b.data), code = String(b.code ?? '');
       if (r.status === 200 && code === '00000' && typeof d.orderId === 'string' && d.orderId) {
         if (d.clientOid !== undefined && d.clientOid !== order.clientOrderId) throw new Error('Bitget answered with an order for a different id. Galore will look the order up by its id; it is never sent twice.');
         return { state: 'accepted', orderId: d.orderId, filledQuantity: 0, averageFillPrice: null, message: 'Bitget accepted the order.' };

@@ -50,7 +50,7 @@
 //   by its cloid and never sent again. Only a per-order {"error"} is taken as a refusal.
 import { keccak256, parseSignature } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { env, requireToolkit, environment } from './_shared.mjs';
+import { env, requireToolkit, environment, withTimeout } from './_shared.mjs';
 
 export const HYPERLIQUID_INFO = { live: 'https://api.hyperliquid.xyz/info', paper: 'https://api.hyperliquid-testnet.xyz/info' };
 export const HYPERLIQUID_EXCHANGE = { live: 'https://api.hyperliquid.xyz/exchange', paper: 'https://api.hyperliquid-testnet.xyz/exchange' };
@@ -120,18 +120,19 @@ export const EXPIRES_AFTER_MS = 8000;
  */
 export function hyperliquidExchange({ mode = 'paper', account, fetchImpl = globalThis.fetch, now = Date.now, timeoutMs = 8000 }) {
   let last = 0, queue = Promise.resolve();
-  const send = async action => {
+  const send = async (action, signal) => {
     const nonce = Math.max(now(), last + 1); last = nonce;
     const expiresAfter = nonce + EXPIRES_AFTER_MS;
     const signature = await signL1Action(account, action, { nonce, expiresAfter, isMainnet: mode === 'live' });
-    const res = await fetchImpl(HYPERLIQUID_EXCHANGE[mode], { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, nonce, signature, vaultAddress: null, expiresAfter }), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+    const res = await fetchImpl(HYPERLIQUID_EXCHANGE[mode], { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, nonce, signature, vaultAddress: null, expiresAfter }), signal: withTimeout(timeoutMs, signal), redirect: 'error' });
     const text = await res.text(); let body; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
     return { status: res.status, body };
   };
-  return (action, { notAfter } = {}) => {
+  return (action, { notAfter, signal } = {}) => {
     const run = queue.then(() => {
+      if (signal?.aborted) throw new HyperliquidNotSent('The order was cancelled before it was sent.');
       if (notAfter !== undefined && Date.now() > notAfter) throw new HyperliquidNotSent(`Hyperliquid was busy with this bot's other orders, so the order was never sent.`);
-      return send(action);
+      return send(action, signal);
     });
     queue = run.catch(() => undefined);
     return run;
@@ -318,12 +319,12 @@ export function hyperliquidTrading({ info, exchange, user, accountId, environmen
      * Signs and sends the order once. A per-order error from Hyperliquid means nothing was placed; any other answer is
      * unclear, and Galore finds the order by its cloid instead of sending again.
      */
-    async submit(payload) {
+    async submit(payload, gate) {
       const order = inspect(payload), o = payload.orders[0];
       // Rebuilt in the SDK's field order: the signature covers the exact bytes, whatever order the payload's keys arrived in.
       const action = { type: 'order', orders: [{ a: o.a, b: o.b, p: o.p, s: o.s, r: o.r, t: { limit: { tif: o.t.limit.tif } }, c: o.c }], grouping: 'na' };
       let r;
-      try { r = await exchange(action, { notAfter: Date.now() + SEND_WAIT_MS }); }
+      try { r = await exchange(action, { notAfter: Date.now() + SEND_WAIT_MS, signal: gate?.signal }); }
       catch (e) { if (e instanceof HyperliquidNotSent) return { state: 'rejected', filledQuantity: 0, averageFillPrice: null, message: `${e.message} Nothing was placed.` }; throw e; }
       const body = obj(r.body), response = obj(body.response), statuses = obj(response.data).statuses;
       if (r.status === 200 && body.status === 'ok' && response.type === 'order' && Array.isArray(statuses) && statuses.length === 1) {

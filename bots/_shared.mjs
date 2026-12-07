@@ -14,12 +14,18 @@ export function env(name, fallback) {
  * { status, body } and throws only when the broker can't be reached. `sign` gets the request and returns its headers
  * and exact body text, so what is signed is exactly what is sent.
  */
+/** The timeout, or the timeout plus a cancel signal (a revoked key). */
+export function withTimeout(timeoutMs, signal) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([timeout, signal]) : timeout;
+}
+
 export function makeRequest({ base, sign, fetchImpl = globalThis.fetch, timeoutMs = 8000 }) {
   return async (method, path, opts = {}) => {
     const query = opts.query ? new URLSearchParams(opts.query).toString() : '';
     const signed = await sign({ method, path, query, body: opts.body });
     const url = base + path + (signed.query ?? query ? `?${signed.query ?? query}` : '');
-    const res = await fetchImpl(url, { method, headers: signed.headers, body: signed.body, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+    const res = await fetchImpl(url, { method, headers: signed.headers, body: signed.body, signal: withTimeout(timeoutMs, opts.signal), redirect: 'error' });
     const text = await res.text();
     let body; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
     return { status: res.status, body };
