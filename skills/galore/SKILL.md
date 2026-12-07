@@ -15,7 +15,7 @@ Name check: "Galore" here is trygalore.com. It is not `galore-torch` (the GaLore
 | --- | --- | --- |
 | Try it now, build an example, write tests | Practice API, `https://trygalore.com/api/sandbox` | Nothing. No key, no account, nothing saved |
 | Use it from code | `pip install galore-sdk` or `npm install galore-sdk` | Nothing for practice checks |
-| Check real trades from Claude, ChatGPT or another MCP client | Live connector, `https://connect.trygalore.com/mcp` | A Galore account ($19 a month); the person signs in and approves rules in their browser |
+| Check real trades from Claude, ChatGPT or another MCP client | Live connector, `https://connect.trygalore.com/mcp` | A Galore account (free with 100 credits a month); the person signs in and approves rules in their browser |
 | Search the docs | `https://trygalore.com/mcp` (read-only, no sign-in) or `https://trygalore.com/llms.txt` | Nothing |
 
 ## Practice API in one call
@@ -54,11 +54,29 @@ console.log(result.decision, result.summary);
 
 CLI: `npx galore-sdk check --symbol AAPL --side buy --qty 2 --price 190` (a limit order), or `npx galore-sdk check --symbol AAPL --usd 500 --market-price 190` (a market order in dollars).
 
+## Market and dollar orders
+
+Leave out the limit price for a market order. Size any order in shares or dollars:
+
+```python
+from galore_sdk import make_order
+order = make_order(instrument="AAPL", side="buy", notional_usd=500)        # market, $500
+result = galore.check(agent, rules, order, {"marketPrice": 190})          # practice only
+```
+
+```js
+import { makeOrder } from 'galore-sdk';
+const order = makeOrder({ instrument: 'AAPL', side: 'buy', notionalUsd: 500 });  // market, $500
+const result = await galore.check(agent, rules, order, { marketPrice: 190 });   // practice only
+```
+
+Live, never send a price for a market order: Galore reads the brokerage's quote and sends the order with a 1% price cap. On the practice API, `context.marketPrice` stands in for the quote, and every dollar rule is checked at the cap.
+
 ## Fields
 
 `rules` is the live `permissions` object of `draft_existing_permissions`, and `order` is the order of `submit_existing_order`, so the same objects work there. The request's top-level `agent` names the AI; live, it comes from the AI's sign-in.
 
-- Rules: `connectionId` (live: from `galore_connection`), `agents` (up to 20), `instruments`, `sides`, `timeInForce`, `maxQuantity` and `maxOrderUsd` (per trade), `maxDailySubmittedUsd` and `maxOrdersPerDay` (per day), `maxSnapshotAgeMs`, `expiresAt` (Unix ms), `disclosure` (optional; the fixed text from the example). Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`.
+- Rules: `connectionId` (live: from `galore_connection`), `agents` (up to 20), `instruments`, `sides`, `timeInForce`, `maxQuantity` and `maxOrderUsd` (per trade), `maxDailySubmittedUsd` and `maxOrdersPerDay` (per day), `maxSnapshotAgeMs`, `expiresAt` (Unix ms), `disclosure` (optional; leave it out or use the example's text). Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`.
 - Order: `eventId` (one stable id per trade; reuse it only to retry that same trade), `connectionId`, `instrument`, `side`, `quantity` (shares) or `notionalUsd` (dollars), one of the two, `limitPrice` (limit orders only), `orderType` (`market` or `limit`; left out, limit when `limitPrice` is given, else market). Optional: `timeInForce`, `validUntil` (ms, at most five minutes ahead). `makeOrder` / `make_order` build it: leave out the limit price for a market order.
 - Optional `context`: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`, `marketPrice` (practice only: the current price for a market order, which gets a price cap 1% past it; live, Galore reads the brokerage's quote), and `now` to fix the clock in tests.
 
@@ -81,7 +99,7 @@ Add `https://connect.trygalore.com/mcp` and have the person sign in. Code withou
 
 ## Pricing
 
-Practice API and SDKs: free. Live trade checks: Galore membership, $19 a month, Night Stop included, never a cut of trades. Business and app pricing: custom (`https://trygalore.com/contact`).
+Practice API and SDKs: free. Live: monthly Galore credits. Free has 100 a month, Standard has 3,000 for $19 a month. A trade check is 1 credit (retries free), Night Stop 1 a night per stock, a practice run 10. Never a cut of trades. Business and app pricing: custom (`https://trygalore.com/contact`).
 
 ## Links
 
