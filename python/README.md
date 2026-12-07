@@ -24,6 +24,9 @@ rules = make_rules(
 )
 order = make_order(instrument="AAPL", side="buy", quantity=2, limit_price=190)
 # make_order gives a fresh eventId; reuse an order's eventId only to retry that same trade.
+# A market order in dollars: leave out limit_price, size it with notional_usd, and on the practice API pass the
+# current price as context (live, Galore reads the brokerage's quote):
+#   galore.check("my-trading-agent", rules, make_order(instrument="AAPL", side="buy", notional_usd=500), {"marketPrice": 190})
 
 result = galore.check("my-trading-agent", rules, order)
 print(result["decision"])             # allowed | stopped | held | needs_person
@@ -31,7 +34,7 @@ for check in result["checks"]:
     print(check["rule"], check["passed"], check["detail"])
 ```
 
-Command line: `galore check --symbol AAPL --qty 2 --price 190`.
+Command line: `galore check --symbol AAPL --qty 2 --price 190` (a limit order) or `galore check --symbol AAPL --usd 500 --market-price 190` (a market order in dollars).
 
 Errors raise `galore_sdk.GaloreError` with `.status`, `.code` and `.field` (the bad input). Python 3.9+, no dependencies.
 

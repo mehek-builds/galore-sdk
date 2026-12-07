@@ -9,13 +9,20 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from typing import Any, Callable, Dict, Iterable, Literal, Mapping, NewType, Optional, TypeGuard, TypedDict, TypeVar, cast
+import sys
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Literal, Mapping, NewType, Optional, TypedDict, TypeVar, cast
+
+if TYPE_CHECKING or sys.version_info >= (3, 10):
+    from typing import TypeGuard
+else:  # Python 3.9: TypeGuard is only an annotation here, and annotations are not evaluated.
+    TypeGuard = Any
 
 DEFAULT_BASE_URL = "https://trygalore.com/api/sandbox"
 LIVE_MCP_URL = "https://connect.trygalore.com/mcp"
 SITE_MCP_URL = "https://trygalore.com/mcp"
-USER_AGENT = "galore-sdk-python/0.1.4"
-DISCLOSURE = "Existing connection. Limit orders only. Broker approvals remain in force. No guaranteed fill or autonomous stop protection."
+USER_AGENT = "galore-sdk-python/0.2.0"
+# The live disclosure. The service still accepts the older limit-only text, so rules saved with it keep working.
+DISCLOSURE = "Existing connection. Every order goes to the broker with a price cap. Broker approvals remain in force. No guaranteed fill or autonomous stop protection."
 
 Json = Dict[str, Any]
 T = TypeVar("T")
@@ -193,32 +200,61 @@ def make_rules(
     return rules
 
 
+_UNSET: Any = object()
+
+
 def make_order(
     *,
     instrument: str,
     side: str,
-    quantity: float,
-    limit_price: float,
+    quantity: Optional[float] = None,
+    limit_price: Optional[float] = _UNSET,
+    notional_usd: Optional[float] = None,
+    order_type: Optional[str] = None,
     event_id: Optional[str] = None,
     connection_id: str = "practice-account",
     time_in_force: str = "day",
     valid_for_seconds: float = 60,
 ) -> Json:
-    """Build an order in the live submit_existing_order shape. Keep event_id stable for retries of the same trade."""
-    for name, value in (("quantity", quantity), ("limit_price", limit_price), ("valid_for_seconds", valid_for_seconds)):
+    """Build an order in the live submit_existing_order shape. Keep event_id stable for retries of the same trade.
+
+    A market or limit order: give limit_price for a limit order, leave it out for a market order (live, Galore sets a
+    price cap from the brokerage's quote; on the practice API pass ``context={"marketPrice": ...}`` to check). Size it in
+    shares (quantity) or dollars (notional_usd), one of the two.
+    """
+    if limit_price is None:
+        # A limit price that is passed but empty is a bug in the caller, never a request for a market order.
+        raise GaloreError("limit_price is None. Leave it out for a market order")
+    if limit_price is _UNSET:
+        limit_price = None
+    for name, value in (("quantity", quantity), ("notional_usd", notional_usd), ("limit_price", limit_price), ("valid_for_seconds", valid_for_seconds)):
         if isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isfinite(value):
             raise GaloreError(f"{name} must be a finite number")
-    return {
+    if (quantity is None) == (notional_usd is None):
+        raise GaloreError("Give quantity (shares) or notional_usd (dollars), one of the two")
+    if order_type not in (None, "market", "limit"):
+        raise GaloreError("order_type must be 'market' or 'limit'")
+    kind = order_type or ("market" if limit_price is None else "limit")
+    if kind == "limit" and limit_price is None:
+        raise GaloreError("A limit order needs limit_price. Leave order_type out for a market order")
+    if kind == "market" and limit_price is not None:
+        raise GaloreError("A market order takes no limit_price")
+    order: Json = {
         "eventId": event_id or f"trade-{uuid.uuid4().hex[:12]}",
         "connectionId": connection_id,
         "instrument": instrument.upper(),
         "side": side,
-        "quantity": Quantity(quantity),
-        "limitPrice": Price(limit_price),
-        "orderType": "limit",
-        "timeInForce": time_in_force,
-        "validUntil": int((time.time() + valid_for_seconds) * 1000),
     }
+    if quantity is not None:
+        order["quantity"] = Quantity(quantity)
+    else:
+        order["notionalUsd"] = Usd(cast(float, notional_usd))
+    if limit_price is not None:
+        order["limitPrice"] = Price(limit_price)
+    order["orderType"] = kind
+    order["timeInForce"] = time_in_force
+    order["validUntil"] = int((time.time() + valid_for_seconds) * 1000)
+    return order
 
 
 def check(agent: str, rules: Mapping[str, Any], order: Mapping[str, Any], context: Optional[Mapping[str, Any]] = None) -> Json:

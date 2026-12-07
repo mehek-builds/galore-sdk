@@ -52,15 +52,15 @@ const result = await galore.check(agent, rules, order);
 console.log(result.decision, result.summary);
 ```
 
-CLI: `npx galore-sdk check --symbol AAPL --side buy --qty 2 --price 190`.
+CLI: `npx galore-sdk check --symbol AAPL --side buy --qty 2 --price 190` (a limit order), or `npx galore-sdk check --symbol AAPL --usd 500 --market-price 190` (a market order in dollars).
 
 ## Fields
 
 `rules` is the live `permissions` object of `draft_existing_permissions`, and `order` is the order of `submit_existing_order`, so the same objects work there. The request's top-level `agent` names the AI; live, it comes from the AI's sign-in.
 
-- Rules: `connectionId` (live: from `galore_connection`), `agents` (up to 20), `instruments`, `sides`, `timeInForce`, `maxQuantity` and `maxOrderUsd` (per trade), `maxDailySubmittedUsd` and `maxOrdersPerDay` (per day), `maxSnapshotAgeMs`, `expiresAt` (Unix ms), `disclosure` (the fixed text from the example). Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`.
-- Order: `eventId` (one stable id per trade; reuse it only to retry that same trade), `connectionId`, `instrument`, `side`, `quantity`, `limitPrice`, `orderType` (`limit`), `timeInForce`, `validUntil` (ms, at most five minutes ahead).
-- Optional `context`: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`, and `now` to fix the clock in tests.
+- Rules: `connectionId` (live: from `galore_connection`), `agents` (up to 20), `instruments`, `sides`, `timeInForce`, `maxQuantity` and `maxOrderUsd` (per trade), `maxDailySubmittedUsd` and `maxOrdersPerDay` (per day), `maxSnapshotAgeMs`, `expiresAt` (Unix ms), `disclosure` (optional; the fixed text from the example). Optional: `confirmAboveUsd` (the person confirms larger trades), `maxPositionUsd`.
+- Order: `eventId` (one stable id per trade; reuse it only to retry that same trade), `connectionId`, `instrument`, `side`, `quantity` (shares) or `notionalUsd` (dollars), one of the two, `limitPrice` (limit orders only), `orderType` (`market` or `limit`; left out, limit when `limitPrice` is given, else market). Optional: `timeInForce`, `validUntil` (ms, at most five minutes ahead). `makeOrder` / `make_order` build it: leave out the limit price for a market order.
+- Optional `context`: `ordersToday`, `submittedTodayUsd`, `positionUsd`, `availableQuantity`, `recentEventIds`, `marketPrice` (practice only: the current price for a market order, which gets a price cap 1% past it; live, Galore reads the brokerage's quote), and `now` to fix the clock in tests.
 
 ## Live connector steps
 

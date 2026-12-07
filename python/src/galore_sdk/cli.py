@@ -18,16 +18,23 @@ def main(argv: Optional[list[str]] = None) -> int:
     check = sub.add_parser("check", help="check one trade")
     check.add_argument("--symbol", required=True)
     check.add_argument("--side", choices=["buy", "sell"], default="buy")
-    check.add_argument("--qty", type=float, required=True)
-    check.add_argument("--price", type=float, required=True, help="limit price in USD")
+    size = check.add_mutually_exclusive_group(required=True)
+    size.add_argument("--qty", type=float, help="shares")
+    size.add_argument("--usd", type=float, help="dollars")
+    price = check.add_mutually_exclusive_group(required=True)
+    price.add_argument("--price", type=float, help="limit price in USD (a limit order)")
+    price.add_argument("--market-price", type=float, help="current price in USD (a market order, checked with a 1%% price cap)")
     check.add_argument("--agent", default="my-trading-agent")
     check.add_argument("--rules", help="path to a rules JSON file (default: the example rules)")
     check.add_argument("--json", action="store_true", help="print the full JSON answer")
     args = parser.parse_args(argv)
     galore = Galore()
-    if args.command == "check" and not (math.isfinite(args.qty) and math.isfinite(args.price) and args.qty > 0 and args.price > 0):
-        print("galore: --qty and --price must be numbers above 0", file=sys.stderr)
-        return 2
+    if args.command == "check":
+        for flag in ("qty", "usd", "price", "market_price"):
+            value = getattr(args, flag)
+            if value is not None and not (math.isfinite(value) and value > 0):
+                print(f"galore: --{flag.replace('_', '-')} must be a number above 0", file=sys.stderr)
+                return 2
     try:
         if args.command == "example":
             print(json.dumps(galore.example_rules(), indent=2))
@@ -39,9 +46,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             rules = galore.example_rules()["rules"]
             if args.agent not in rules["agents"]:
                 rules["agents"].append(args.agent)
-        order = make_order(instrument=args.symbol, side=args.side, quantity=args.qty, limit_price=args.price,
-                           connection_id=rules.get("connectionId", "practice-account"))
-        result = galore.check(args.agent, rules, order)
+        limit = {"limit_price": args.price} if args.price is not None else {}
+        order = make_order(instrument=args.symbol, side=args.side, quantity=args.qty, notional_usd=args.usd,
+                           connection_id=rules.get("connectionId", "practice-account"), **limit)
+        context = {"marketPrice": args.market_price} if args.market_price is not None else None
+        result = galore.check(args.agent, rules, order, context)
     except (OSError, ValueError) as error:
         print(f"galore: could not read --rules: {error}", file=sys.stderr)
         return 2

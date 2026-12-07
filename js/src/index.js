@@ -6,7 +6,8 @@ export const DEFAULT_BASE_URL = 'https://trygalore.com/api/sandbox';
 export const LIVE_MCP_URL = 'https://connect.trygalore.com/mcp';
 export const SITE_MCP_URL = 'https://trygalore.com/mcp';
 const DAY_MS = 86_400_000;
-export const DISCLOSURE = 'Existing connection. Limit orders only. Broker approvals remain in force. No guaranteed fill or autonomous stop protection.';
+// The live disclosure. The service still accepts the older limit-only text, so rules saved with it keep working.
+export const DISCLOSURE = 'Existing connection. Every order goes to the broker with a price cap. Broker approvals remain in force. No guaranteed fill or autonomous stop protection.';
 
 export class GaloreError extends Error {
   /**
@@ -97,12 +98,12 @@ export class Galore {
    * Check one trade by `agent` (the AI sending it). Resolves to { decision, summary, orderValueUsd, checks, notChecked, practice }.
    * @param {string} agent
    * @param {import('./galore.js').Rules} rules
-   * @param {import('./galore.js').Order} order
+   * @param {import('./galore.js').AnyOrder} order
    * @param {import('./galore.js').Context} [context]
    * @returns {Promise<import('./galore.js').CheckResult>}
    */
   check(agent, rules, order, context) {
-    /** @type {{ agent: string, rules: import('./galore.js').Rules, order: import('./galore.js').Order, context?: import('./galore.js').Context }} */
+    /** @type {{ agent: string, rules: import('./galore.js').Rules, order: import('./galore.js').AnyOrder, context?: import('./galore.js').Context }} */
     const body = { agent, rules, order };
     if (context) body.context = context;
     return /** @type {Promise<import('./galore.js').CheckResult>} */ (this.#request('POST', '/check', body));
@@ -163,18 +164,35 @@ export function makeRules({ agents, instruments, maxOrderUsd, maxDailyUsd, maxQu
 
 /**
  * Build an order in the live submit_existing_order shape. Keep eventId stable for retries of the same trade.
- * @param {{ instrument: string, side: 'buy' | 'sell', quantity: number, limitPrice: number, eventId?: string, connectionId?: string, timeInForce?: string, validForMs?: number }} options
- * @returns {import('./galore.js').Order}
+ * A market or limit order: give limitPrice for a limit order, leave it out for a market order (live, Galore sets a price
+ * cap from the brokerage's quote; on the practice API, pass context.marketPrice to check). Size it in shares (quantity)
+ * or dollars (notionalUsd), one of the two.
+ * @param {{ instrument: string, side: 'buy' | 'sell', quantity?: number | undefined, notionalUsd?: number | undefined, limitPrice?: number | undefined, orderType?: 'market' | 'limit' | undefined, eventId?: string | undefined, connectionId?: string, timeInForce?: string, validForMs?: number }} options
+ * @returns {import('./galore.js').AnyOrder}
  */
-export function makeOrder({ instrument, side, quantity, limitPrice, eventId, connectionId = 'practice-account', timeInForce = 'day', validForMs = 60_000 }) {
+export function makeOrder(options) {
+  const { instrument, side, quantity, notionalUsd, limitPrice, orderType, eventId, connectionId = 'practice-account', timeInForce = 'day', validForMs = 60_000 } = options;
   if (typeof validForMs === 'number' && !Number.isFinite(validForMs)) throw new GaloreError('validForMs must be a finite number');
-  const shares = shareQuantity(quantity, 'quantity');
-  const limit = limitPriceOf(limitPrice, 'limitPrice');
+  // A limitPrice that is passed but empty is a bug in the caller, never a request for a market order.
+  if (Object.prototype.hasOwnProperty.call(options, 'limitPrice') && limitPrice === undefined) throw new GaloreError('limitPrice is undefined. Leave it out for a market order');
+  if ((quantity === undefined) === (notionalUsd === undefined)) throw new GaloreError('Give quantity (shares) or notionalUsd (dollars), one of the two');
+  if (orderType !== undefined && orderType !== 'market' && orderType !== 'limit') throw new GaloreError("orderType must be 'market' or 'limit'");
+  const type = orderType ?? (limitPrice === undefined ? 'market' : 'limit');
+  if (type === 'limit' && limitPrice === undefined) throw new GaloreError('A limit order needs limitPrice. Leave orderType out for a market order');
+  if (type === 'market' && limitPrice !== undefined) throw new GaloreError('A market order takes no limitPrice');
   const id = eventId || `trade-${Math.random().toString(36).slice(2, 14)}`;
-  return { eventId: id, connectionId, instrument: String(instrument).toUpperCase(), side, quantity: shares, limitPrice: limit, orderType: 'limit', timeInForce, validUntil: Date.now() + validForMs };
+  /** @type {{ eventId: string, connectionId: string, instrument: string, side: 'buy' | 'sell', quantity?: number, notionalUsd?: number, limitPrice?: number, orderType?: 'market' | 'limit', timeInForce?: string, validUntil?: number }} */
+  const order = { eventId: id, connectionId, instrument: String(instrument).toUpperCase(), side };
+  if (quantity !== undefined) order.quantity = shareQuantity(quantity, 'quantity');
+  else order.notionalUsd = usdAmount(notionalUsd, 'notionalUsd');
+  if (type === 'limit') order.limitPrice = limitPriceOf(limitPrice, 'limitPrice');
+  order.orderType = type;
+  order.timeInForce = timeInForce;
+  order.validUntil = Date.now() + validForMs;
+  return /** @type {import('./galore.js').AnyOrder} */ (/** @type {unknown} */ (order));
 }
 
-/** @param {string} agent @param {import('./galore.js').Rules} rules @param {import('./galore.js').Order} order @param {import('./galore.js').Context} [context] */
+/** @param {string} agent @param {import('./galore.js').Rules} rules @param {import('./galore.js').AnyOrder} order @param {import('./galore.js').Context} [context] */
 export const check = (agent, rules, order, context) => new Galore().check(agent, rules, order, context);
 export const exampleRules = () => new Galore().exampleRules();
 export default Galore;

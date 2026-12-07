@@ -30,4 +30,4 @@ from .client import (
 )
 
 __all__ = ["Galore", "GaloreError", "check", "decision_of", "example_rules", "is_allowed", "make_order", "make_rules", "order_if_allowed", "DEFAULT_BASE_URL", "LIVE_MCP_URL", "SITE_MCP_URL"]
-__version__ = "0.1.4"
+__version__ = "0.2.0"

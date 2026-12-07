@@ -9,6 +9,8 @@ function helpText() {
 
 Practice API (no key, nothing saved):
   galore check --symbol AAPL --qty 2 --price 190 [--side buy|sell] [--agent ID] [--rules rules.json] [--json]
+  galore check --symbol AAPL --usd 500 --market-price 190    a market order in dollars
+    Size: --qty (shares) or --usd (dollars). Price: --price (limit) or --market-price (market; the price to check it at).
   galore example            print example rules and an order as JSON
   Practice exit codes: 0 allowed, 1 not allowed, 2 bad input.
 
@@ -68,12 +70,20 @@ async function main() {
   const galore = new Galore();
   if (command === 'example') { console.log(JSON.stringify(await galore.exampleRules(), null, 2)); return 0; }
   if (command !== 'check') { console.error(await helpText()); return 2; }
-  for (const key of ['symbol', 'qty', 'price']) if (flags[key] === undefined) { console.error(`galore-sdk: --${key} is required\n\n${await helpText()}`); return 2; }
+  for (const [key, value] of Object.entries(flags)) if (value === undefined) { console.error(`galore-sdk: --${key} needs a value`); return 2; }
+  if (flags['symbol'] === undefined || flags['symbol'] === true) { console.error(`galore-sdk: --symbol is required\n\n${await helpText()}`); return 2; }
+  if ((flags['qty'] === undefined) === (flags['usd'] === undefined)) { console.error(`galore-sdk: give --qty (shares) or --usd (dollars), one of the two\n\n${await helpText()}`); return 2; }
+  if ((flags['price'] === undefined) === (flags['market-price'] === undefined)) { console.error(`galore-sdk: give --price (a limit order) or --market-price (a market order), one of the two\n\n${await helpText()}`); return 2; }
   const agentFlag = flags['agent'];
   const agent = agentFlag === undefined || agentFlag === true ? 'my-trading-agent' : agentFlag;
-  const qty = Number(flags['qty']);
-  const price = Number(flags['price']);
-  if (!(Number.isFinite(qty) && qty > 0 && Number.isFinite(price) && price > 0)) { console.error('galore-sdk: --qty and --price must be numbers above 0'); return 2; }
+  /** @type {Record<string, number>} */
+  const numbers = {};
+  for (const key of ['qty', 'usd', 'price', 'market-price']) {
+    if (flags[key] === undefined) continue;
+    const value = Number(flags[key]);
+    if (flags[key] === true || !(Number.isFinite(value) && value > 0)) { console.error(`galore-sdk: --${key} must be a number above 0`); return 2; }
+    numbers[key] = value;
+  }
   /** @type {import('./galore.js').Rules} */
   let rules;
   if (flags['rules'] && flags['rules'] !== true) {
@@ -86,8 +96,10 @@ async function main() {
   const symbol = flags['symbol'];
   const sideFlag = flags['side'];
   const side = typeof sideFlag === 'string' ? sideFlag : 'buy';
-  const order = makeOrder({ instrument: typeof symbol === 'string' ? symbol : String(symbol ?? ''), side: /** @type {'buy' | 'sell'} */ (side), quantity: qty, limitPrice: price, connectionId: rules.connectionId || 'practice-account' });
-  const result = await galore.check(agent, rules, order);
+  const base = { instrument: typeof symbol === 'string' ? symbol : String(symbol ?? ''), side: /** @type {'buy' | 'sell'} */ (side), connectionId: rules.connectionId || 'practice-account' };
+  const size = numbers['qty'] !== undefined ? { quantity: numbers['qty'] } : { notionalUsd: /** @type {number} */ (numbers['usd']) };
+  const order = numbers['price'] !== undefined ? makeOrder({ ...base, ...size, limitPrice: numbers['price'] }) : makeOrder({ ...base, ...size });
+  const result = await galore.check(agent, rules, order, numbers['market-price'] !== undefined ? { marketPrice: numbers['market-price'] } : undefined);
   if (flags['json']) console.log(JSON.stringify(result, null, 2));
   else {
     console.log(`${result.decision.toUpperCase()}: ${result.summary}`);
