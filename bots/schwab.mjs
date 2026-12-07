@@ -27,12 +27,13 @@
 // - https://www.schwab.com/pricing ($0 online commission for US-listed stocks and ETFs; fees come from the preview)
 // Also unconfirmed: which balance is spendable (cashAvailableForTrading for cash accounts, availableFunds for margin
 // accounts, so margin is never counted as money to spend), the quote's securityStatus values (only "Normal" trades),
-// and fractional shares (whole shares only here).
+// and how Schwab answers a fractional quantity. Fractional quantities are always allowed here: the order carries the
+// exact quantity, and if Schwab can't split a share its own preview refuses it and that message is passed back.
 //
 // OAuth: the bot's refresh token (Schwab ends it after seven days) gets a 30-minute access token. Schwab has no
 // read-only key, so the check confirms the sign-in and reads the closing-only flag for your account. It never cancels.
 // Environment: SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, SCHWAB_REFRESH_TOKEN, SCHWAB_ACCOUNT_NUMBER, GALORE_BOT_ENV.
-import { makeRequest, env, requireToolkit, liveOnly } from './_shared.mjs';
+import { makeRequest, env, requireToolkit, liveOnly, orderQuantity, isQuantityNumber, QUANTITY_STEP } from './_shared.mjs';
 import { refreshingToken } from './_token.mjs';
 
 export function schwabRequest({ clientId, clientSecret, refreshToken, fetchImpl = globalThis.fetch, now }) {
@@ -93,9 +94,9 @@ export function schwabTrading({ request, accountNumber, now = Date.now }) {
     return (hash = found[0].hashValue);
   }
   const body = intent => {
-    if (!Number.isInteger(intent.quantity) || intent.quantity < 1) throw new Error(`Schwab orders here are whole shares; ${intent.quantity} isn't one. No order was sent.`);
+    const quantity = Number(orderQuantity(intent.quantity, 'Schwab'));
     return { orderType: 'LIMIT', session: 'NORMAL', duration: intent.timeInForce, orderStrategyType: 'SINGLE', price: onTick(intent.limitPrice),
-      orderLegCollection: [{ instruction: intent.side === 'buy' ? 'BUY' : 'SELL', quantity: intent.quantity, instrument: { symbol: intent.instrument, assetType: 'EQUITY' } }] };
+      orderLegCollection: [{ instruction: intent.side === 'buy' ? 'BUY' : 'SELL', quantity, instrument: { symbol: intent.instrument, assetType: 'EQUITY' } }] };
   };
   async function preview(order) {
     const r = await request('POST', `/trader/v1/accounts/${await accountHash()}/previewOrder`, { body: order }), d = obj(r.body);
@@ -110,7 +111,7 @@ export function schwabTrading({ request, accountNumber, now = Date.now }) {
     const leg = obj(o.orderLegCollection[0]), ins = obj(leg.instrument);
     if (JSON.stringify(Object.keys(leg).sort()) !== JSON.stringify(LEG_KEYS) || JSON.stringify(Object.keys(ins).sort()) !== '["assetType","symbol"]') throw new Error('Unexpected Schwab order fields.');
     if (o.orderType !== 'LIMIT' || o.session !== 'NORMAL' || o.orderStrategyType !== 'SINGLE' || !TIME_IN_FORCE.includes(o.duration) || !['BUY', 'SELL'].includes(leg.instruction) || ins.assetType !== 'EQUITY' || typeof ins.symbol !== 'string' || !SYMBOL.test(ins.symbol)) throw new Error('Unexpected Schwab order.');
-    if (typeof o.price !== 'string' || !DECIMAL.test(o.price) || !(Number(o.price) > 0) || !Number.isSafeInteger(leg.quantity) || leg.quantity < 1 || typeof p.galoreClientOrderId !== 'string' || !CLIENT_ID.test(p.galoreClientOrderId)) throw new Error('Unexpected Schwab order values.');
+    if (typeof o.price !== 'string' || !DECIMAL.test(o.price) || !(Number(o.price) > 0) || !isQuantityNumber(leg.quantity) || typeof p.galoreClientOrderId !== 'string' || !CLIENT_ID.test(p.galoreClientOrderId)) throw new Error('Unexpected Schwab order values.');
     return { instrument: ins.symbol, side: leg.instruction === 'BUY' ? 'buy' : 'sell', quantity: leg.quantity, limitPrice: Number(o.price), orderType: 'limit', timeInForce: o.duration, clientOrderId: p.galoreClientOrderId };
   }
 
@@ -120,7 +121,8 @@ export function schwabTrading({ request, accountNumber, now = Date.now }) {
       const checkedAt = now(); // the earliest read time, so the age Galore checks is never understated
       if (!SYMBOL.test(intent.instrument)) throw new Error(`Use the stock's symbol, such as AAPL. "${intent.instrument}" isn't one. No order was sent.`);
       const h = await accountHash(), tick = Number(tickFor(intent.limitPrice));
-      // The fee for this order, rounded up to a whole share and the next tick so it is an upper bound.
+      // The fee for this order, previewed at the quantity rounded up to a whole share and the price rounded up to the next
+      // tick, so it is an upper bound. Only this fee preview is rounded: the order itself keeps its exact quantity.
       const feeOrder = body({ ...intent, quantity: Math.max(1, Math.ceil(intent.quantity - 1e-9)), limitPrice: Number((Math.ceil(intent.limitPrice / tick - 1e-9) * tick).toFixed(tick < 0.01 ? 4 : 2)), timeInForce: TIME_IN_FORCE.includes(intent.timeInForce) ? intent.timeInForce : 'DAY' });
       const [acct, quotes, hours, fees] = await Promise.all([
         request('GET', `/trader/v1/accounts/${h}`, { query: { fields: 'positions' } }), request('GET', '/marketdata/v1/quotes', { query: { symbols: intent.instrument } }),
@@ -143,7 +145,7 @@ export function schwabTrading({ request, accountNumber, now = Date.now }) {
         accountId: accountNumber, environment: 'live', checkedAt, connected: true, jurisdictionAllowed: true,
         accountEligible: a.isClosingOnlyRestricted === false, sessionOpen: open, instrumentTradable: q.securityStatus === 'Normal',
         currency: 'USD', buyingPowerUsd: Math.max(0, spendable), availableQuantity: Math.max(0, held),
-        tickSize: tick, quantityStep: 1, minQuantity: 1, minPrice: 0.0001, maxPrice: 1e9,
+        tickSize: tick, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, minPrice: 0.0001, maxPrice: 1e9,
         feeUpperBoundUsd: fee, supportedTimeInForce: TIME_IN_FORCE, bid, ask,
       };
     },
@@ -191,7 +193,7 @@ export async function createConnection(galore) {
   const fetchImpl = galore.fetchImpl; // tests only; undefined in real use, so the global fetch is used
   const request = schwabRequest({ clientId: env('SCHWAB_CLIENT_ID'), clientSecret: env('SCHWAB_CLIENT_SECRET'), refreshToken: env('SCHWAB_REFRESH_TOKEN'), ...(fetchImpl ? { fetchImpl } : {}) });
   return { id: 'schwab-bot', venue: 'Schwab', environment: liveOnly('Schwab'), accountId: accountNumber, binding: `sample:schwab:${accountNumber}:preview-v1`, approvalOrigins: ['https://www.schwab.com'],
-    capabilities: { assetClass: 'equity', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: 1, minQuantity: 1, sends: false },
+    capabilities: { assetClass: 'equity', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, sends: false },
     ...schwabTrading({ request, accountNumber }),
     setupCheck: () => probeBrokerSetup({ broker: 'schwab', request, accountNumber }) };
 }

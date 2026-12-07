@@ -7,7 +7,9 @@
 // Futures in Galore's dollars. Galore checks every order as quantity x limit price in US dollars. A futures price is in
 // index points, and one contract is worth points x the product's value per point (the multiplier: $5 a point for MES,
 // $50 for ES). So in this module:
-// - the instrument is Tradovate's contract name (MESZ6, not ES or @ES), and the quantity is whole contracts;
+// - the instrument is Tradovate's contract name (MESZ6, not ES or @ES), and the quantity is in contracts. Fractional
+//   quantities are always allowed: the order carries the exact quantity, and if Tradovate can't split a contract its
+//   own dry run or order answer refuses it and that message is passed back;
 // - limitPrice is the US-dollar value of ONE contract at your limit (points x value per point). MES at 6000.25 points is
 //   limitPrice 30001.25. The order sent to Tradovate is in points again (6000.25), exactly on the tick;
 // - every dollar limit therefore sees the full contract value, and buying power is your US-dollar cash less the full
@@ -57,7 +59,7 @@
 // it). The setup check cancels an order id far above any real one.
 // Environment: TRADOVATE_ACCESS_TOKEN, TRADOVATE_ACCOUNT_ID (the numeric id), GALORE_BOT_ENV=live for live (demo
 // otherwise), optionally TRADOVATE_VENUE=NinjaTrader to name it that way.
-import { makeRequest, env, requireToolkit, environment } from './_shared.mjs';
+import { makeRequest, env, requireToolkit, environment, orderQuantity, isQuantityNumber, QUANTITY_STEP } from './_shared.mjs';
 
 export const TRADOVATE_BASE = { live: 'https://live.tradovateapi.com/v1', paper: 'https://demo.tradovateapi.com/v1' };
 
@@ -196,7 +198,7 @@ export function tradovateTrading({ request, accountId, mode = 'paper', now = Dat
     if (JSON.stringify(Object.keys(o).sort()) !== JSON.stringify(PAYLOAD_KEYS)) throw new Error('Unexpected Tradovate order fields.');
     const side = o.action === 'Buy' ? 'buy' : o.action === 'Sell' ? 'sell' : undefined;
     if (!side || o.orderType !== 'Limit' || o.isAutomated !== true || o.accountId !== accountId || typeof o.symbol !== 'string' || !CONTRACT.test(o.symbol) || !TIME_IN_FORCE.includes(o.timeInForce)) throw new Error('Unexpected Tradovate order.');
-    if (!Number.isSafeInteger(o.orderQty) || o.orderQty < 1 || typeof o.price !== 'number' || !(o.price > 0) || !Number.isFinite(o.price) || typeof o.clOrdId !== 'string' || !CLIENT_ID.test(o.clOrdId)) throw new Error('Unexpected Tradovate order values.');
+    if (!isQuantityNumber(o.orderQty) || typeof o.price !== 'number' || !(o.price > 0) || !Number.isFinite(o.price) || typeof o.clOrdId !== 'string' || !CLIENT_ID.test(o.clOrdId)) throw new Error('Unexpected Tradovate order values.');
     const c = contracts.get(o.symbol);
     if (!c) throw new Error(`Galore hasn't read ${o.symbol}'s contract details yet.`);
     const units = o.price / Number(c.tick);
@@ -209,7 +211,8 @@ export function tradovateTrading({ request, accountId, mode = 'paper', now = Dat
     async snapshot(intent) {
       const checkedAt = now(); // the earliest read time, so the age Galore checks is never understated
       const c = await contract(intent.instrument);
-      // The dry run for the fee estimate: whole contracts and a price on the tick, both rounded up.
+      // The dry run for the fee estimate: the quantity rounded up to whole contracts and the price rounded up to the
+      // tick, so the fee is an upper bound. Only this fee dry run is rounded: the order itself keeps its exact quantity.
       const feeOrder = { contractId: c.id, action: ACTION[intent.side], orderQty: Math.max(1, Math.ceil(intent.quantity - 1e-9)), orderType: 'Limit', price: Number((Math.max(1, Math.ceil(intent.limitPrice / c.tickValue - 1e-9)) * Number(c.tick)).toFixed(c.places)) };
       const [acct, risk, cash, positions, sessions, fee, orders, dry] = await Promise.all([
         request('GET', '/account/item', { query: { id: String(accountId) } }), request('GET', '/accountRiskStatus/item', { query: { id: String(accountId) } }),
@@ -226,7 +229,7 @@ export function tradovateTrading({ request, accountId, mode = 'paper', now = Dat
       let heldUsd = 0;
       for (const p of rows) {
         const pc = p.contractId === c.id ? c : await contractById(p.contractId), price = num(p.netPrice);
-        if (!Number.isSafeInteger(p.netPos) || !(price > 0)) throw new Error(`Tradovate's position in ${pc.name} is incomplete. No order was sent.`);
+        if (!Number.isFinite(p.netPos) || !(price > 0)) throw new Error(`Tradovate's position in ${pc.name} is incomplete. No order was sent.`);
         heldUsd += Math.abs(p.netPos) * price * pc.vpp;
       }
       let workingBuysUsd = 0, workingSells = 0;
@@ -265,16 +268,16 @@ export function tradovateTrading({ request, accountId, mode = 'paper', now = Dat
           && rs.id === accountId && (rs.adminAction == null || rs.adminAction === 'Normal') && rs.liquidateOnly == null && rs.userTriggeredLiqOnly !== true,
         sessionOpen: open, instrumentTradable: c.status === 'ReadyToTrade' && c.expires > checkedAt,
         currency: 'USD', buyingPowerUsd: Math.max(0, cashUsd - heldUsd - Math.max(0, -openPnL) - workingBuysUsd), availableQuantity: Math.max(0, held - workingSells),
-        tickSize: c.tickValue, quantityStep: 1, minQuantity: 1, minPrice: c.tickValue, maxPrice: 1e12,
+        tickSize: c.tickValue, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, minPrice: c.tickValue, maxPrice: 1e12,
         feeUpperBoundUsd, supportedTimeInForce: TIME_IN_FORCE,
       };
     },
     async compile(intent, clientOrderId) {
       if (!CLIENT_ID.test(clientOrderId)) throw new Error('Unexpected client order id. No order was sent.');
       if (!TIME_IN_FORCE.includes(intent.timeInForce)) throw new Error(`Tradovate orders here are Day, GTC or IOC, not ${intent.timeInForce}. No order was sent.`);
-      if (!Number.isSafeInteger(intent.quantity) || intent.quantity < 1) throw new Error(`Futures trade in whole contracts; ${intent.quantity} isn't one. No order was sent.`);
+      const orderQty = Number(orderQuantity(intent.quantity, 'Tradovate'));
       const c = contracts.get(intent.instrument) ?? await contract(intent.instrument);
-      return { accountId, action: ACTION[intent.side], symbol: c.name, orderQty: intent.quantity, orderType: 'Limit', price: points(c, intent.limitPrice), timeInForce: intent.timeInForce, isAutomated: true, clOrdId: clientOrderId };
+      return { accountId, action: ACTION[intent.side], symbol: c.name, orderQty, orderType: 'Limit', price: points(c, intent.limitPrice), timeInForce: intent.timeInForce, isAutomated: true, clOrdId: clientOrderId };
     },
     /** Tradovate's pre-trade risk check of this order at /order/dryrun: it answers without an order id. */
     async review(payload) {
@@ -330,7 +333,7 @@ export async function createConnection(galore) {
   const fetchImpl = galore.fetchImpl; // tests only; undefined in real use, so the global fetch is used
   const request = tradovateRequest({ token: () => env('TRADOVATE_ACCESS_TOKEN'), mode, ...(fetchImpl ? { fetchImpl } : {}) });
   return { id: `${venue.toLowerCase()}-bot`, venue, environment: mode, accountId: String(accountId), binding: `sample:tradovate:${accountId}:orders-v1`, approvalOrigins: ['https://trader.tradovate.com'],
-    capabilities: { assetClass: 'futures', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: 1, minQuantity: 1, priceUnit: 'usd_per_contract' },
+    capabilities: { assetClass: 'futures', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, priceUnit: 'usd_per_contract' },
     ...tradovateTrading({ request, accountId, mode }),
     setupCheck: () => probeBrokerSetup({ broker: venue === 'NinjaTrader' ? 'ninjatrader' : 'tradovate', request, accountId }) };
 }

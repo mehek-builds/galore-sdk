@@ -4,7 +4,9 @@
 // Nothing here ever sends a cancel: at Interactive Brokers, cancelling order id -1 cancels every open order. Nothing
 // here ever answers an order confirmation question for you either (see submit).
 //
-// How an order goes out (US-listed stocks priced in US dollars, whole shares, limit orders only):
+// How an order goes out (US-listed stocks priced in US dollars, limit orders only). Fractional quantities are always
+// allowed: the ticket carries the exact quantity, and if Interactive Brokers can't split a share for this account or
+// stock, its own what-if check or order answer refuses it and that message is passed back.
 // - snapshot reads IBKR's own state: the account's base currency, available funds and cash, the contract (its one US
 //   listing, currency and order rules), today's regular trading hours, the bid and ask, what you hold and what open
 //   sell orders already use. Any unclear answer stops the trade.
@@ -51,7 +53,7 @@
 // the rules answer is wrapped in "rules" (both read), whether the 1% cap covers exchange fees (IBKR's own what-if
 // commission must fit under Galore's bound or the review fails), and whether what-if ever shows a commission range
 // (anything but one plain USD amount fails the review).
-import { makeRequest, env, requireToolkit, declaredEnvironment, localGatewayFetch } from './_shared.mjs';
+import { makeRequest, env, requireToolkit, declaredEnvironment, localGatewayFetch, orderQuantity, isQuantityNumber, QUANTITY_STEP } from './_shared.mjs';
 
 export function ibkrRequest({ gateway = 'https://localhost:5000/v1/api', fetchImpl = localGatewayFetch }) {
   return makeRequest({ base: gateway, fetchImpl, sign: ({ body }) => ({
@@ -199,7 +201,7 @@ export function ibkrTrading({ request, accountId, environment, now = Date.now, p
     const o = obj(payload);
     if (JSON.stringify(Object.keys(o).sort()) !== JSON.stringify(PAYLOAD_KEYS)) throw new Error('Unexpected Interactive Brokers order fields.');
     if (o.acctId !== accountId || o.orderType !== 'LMT' || !['BUY', 'SELL'].includes(o.side) || !TIME_IN_FORCE.includes(o.tif) || o.outsideRTH !== false) throw new Error('Unexpected Interactive Brokers order.');
-    if (typeof o.price !== 'number' || !DECIMAL.test(String(o.price)) || !(o.price > 0) || !Number.isInteger(o.quantity) || !(o.quantity > 0) || !Number.isInteger(o.conid) || typeof o.cOID !== 'string' || !/^[0-9a-f]{32}$/.test(o.cOID)) throw new Error('Unexpected Interactive Brokers order values.');
+    if (typeof o.price !== 'number' || !DECIMAL.test(String(o.price)) || !(o.price > 0) || !isQuantityNumber(o.quantity) || !Number.isInteger(o.conid) || typeof o.cOID !== 'string' || !/^[0-9a-f]{32}$/.test(o.cOID)) throw new Error('Unexpected Interactive Brokers order values.');
     const instrument = symbols.get(o.conid);
     if (!instrument) throw new Error('Unexpected Interactive Brokers contract.');
     return { instrument, side: o.side === 'BUY' ? 'buy' : 'sell', quantity: o.quantity, limitPrice: o.price, orderType: 'limit', timeInForce: o.tif, clientOrderId: `galore-${o.cOID}` };
@@ -235,7 +237,7 @@ export function ibkrTrading({ request, accountId, environment, now = Date.now, p
         accountId, environment, checkedAt, connected: true, accountEligible: canTrade, jurisdictionAllowed: true,
         sessionOpen: open, instrumentTradable: c.rules.orderTypes.map(String).includes('limit') && !q.halted && !c.rules.error,
         currency: 'USD', buyingPowerUsd: spendable, availableQuantity: Math.max(0, shares - promised),
-        tickSize: s.tick, quantityStep: 1, minQuantity: 1, minPrice: s.min, maxPrice: s.max,
+        tickSize: s.tick, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, minPrice: s.min, maxPrice: s.max,
         feeUpperBoundUsd: ibkrFeeBound(intent.side, intent.quantity, intent.limitPrice), supportedTimeInForce: tif, bid: q.bid, ask: q.ask,
       };
     },
@@ -244,7 +246,7 @@ export function ibkrTrading({ request, accountId, environment, now = Date.now, p
       if (!id) throw new Error('Unexpected client order id. No order was sent.');
       if (!TIME_IN_FORCE.includes(intent.timeInForce)) throw new Error(`Interactive Brokers orders here are DAY, GTC or IOC, not ${intent.timeInForce}. No order was sent.`);
       const c = contracts.get(intent.instrument) ?? await contract(intent.instrument, intent.side), s = step(c.rules, intent.limitPrice);
-      return { acctId: accountId, conid: c.conid, cOID: id, orderType: 'LMT', price: Number(exact(intent.limitPrice, s.places, 'price')), side: SIDES[intent.side], tif: intent.timeInForce, quantity: Number(exact(intent.quantity, 0, 'quantity')), outsideRTH: false };
+      return { acctId: accountId, conid: c.conid, cOID: id, orderType: 'LMT', price: Number(exact(intent.limitPrice, s.places, 'price')), side: SIDES[intent.side], tif: intent.timeInForce, quantity: Number(orderQuantity(intent.quantity, 'Interactive Brokers')), outsideRTH: false };
     },
     /** IBKR's what-if check of this exact ticket: checked and priced, never placed. */
     async review(payload) {
@@ -328,7 +330,7 @@ export async function createConnection(galore) {
   const request = ibkrRequest({ gateway: process.env.IBKR_GATEWAY || undefined, ...(galore.fetchImpl ? { fetchImpl: galore.fetchImpl } : {}) });
   
   return { id: 'ibkr-bot', venue: 'Interactive Brokers', environment: mode, accountId, binding: `sample:ibkr:${accountId}:orders-v1`, approvalOrigins: ['https://www.interactivebrokers.com'],
-    capabilities: { assetClass: 'equity', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: 1, minQuantity: 1 },
+    capabilities: { assetClass: 'equity', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP },
     ...ibkrTrading({ request, accountId, environment: mode }),
     setupCheck: () => probeBrokerSetup({ broker: 'ibkr', request }) };
 }

@@ -78,3 +78,28 @@ export function knownHost(value, hosts, name) {
   if (u.protocol !== 'https:' || !hosts.includes(u.hostname)) throw new Error(`${name} must be one of ${hosts.map(h => `https://${h}`).join(', ')}.`);
   return u.origin;
 }
+
+// Fractional quantities are always allowed, for every asset type. Galore never refuses an order because its quantity
+// isn't a whole number: a brokerage that can't split a share or contract refuses the order itself, and its own message
+// is passed back. A quantity only has to be above zero, finite, and at most nine decimals.
+export const QUANTITY_STEP = 0.000000001;
+const QUANTITY_TEXT = /^(?:0|[1-9]\d*)(?:\.\d{1,9})?$/;
+
+/** A quantity, whole or fractional, as plain decimal text (never exponent notation), or null if it isn't one. */
+export function quantityText(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !(value > 0) || value >= 1e15) return null;
+  const text = value.toFixed(9);
+  if (Math.abs(Number(text) - value) > Math.max(1e-12, 4 * Number.EPSILON * value)) return null;
+  const plain = text.replace(/\.?0+$/, '');
+  return Number(plain) > 0 ? plain : null;
+}
+/** The quantity for an order, or a refusal that says why. Never a refusal for being fractional. */
+export function orderQuantity(value, venue) {
+  const text = quantityText(value);
+  if (text === null) throw new Error(`The quantity ${value} isn't a number above zero with at most nine decimals. No order was sent to ${venue}.`);
+  return text;
+}
+/** True for quantity text as orderQuantity writes it. */
+export const isQuantityText = t => typeof t === 'string' && QUANTITY_TEXT.test(t) && Number(t) > 0 && Number(t) < 1e15;
+/** True for a number that orderQuantity writes back unchanged. */
+export const isQuantityNumber = n => typeof n === 'number' && quantityText(n) !== null && Number(quantityText(n)) === n;

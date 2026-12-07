@@ -1,7 +1,9 @@
 // Sample Webull OpenAPI bot module: Galore's setup check plus real limit-order code. Keys stay in this process.
 // Webull's answers differ by region, so the setup check confirms the sign-in only.
 //
-// Trading is Webull US only (US-listed stocks, whole shares, limit orders, regular hours). A Webull HK account keeps
+// Trading is Webull US only (US-listed stocks, limit orders, regular hours). Fractional quantities are always allowed:
+// the order carries the exact quantity, and if Webull can't split a share its own preview or order answer refuses it
+// and that message is passed back. A Webull HK account keeps
 // its books in Hong Kong dollars and Webull's docs don't say which currency its fee estimate is in, so Galore can't
 // check an HK trade in dollars: on HK every trade is refused and nothing is sent.
 //
@@ -51,7 +53,7 @@
 // balance query's total_asset_currency parameter on HK (used to read Webull's own dollar total; any other answer is
 // refused).
 import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { makeRequest, env, requireToolkit, environment } from './_shared.mjs';
+import { makeRequest, env, requireToolkit, environment, orderQuantity, isQuantityText, QUANTITY_STEP } from './_shared.mjs';
 
 export const WEBULL_HOST = { us: { live: 'api.webull.com', paper: 'api.sandbox.webull.com' }, hk: { live: 'api.webull.hk', paper: 'api.sandbox.webull.hk' } };
 // Like Python's quote(safe=''): encodeURIComponent leaves !'()* alone, Webull's signer doesn't.
@@ -167,7 +169,7 @@ export function webullTrading({ request, accountId, region = 'us', environment: 
     const p = obj(payload), list = Array.isArray(p.new_orders) ? p.new_orders : [], o = obj(list[0]);
     if (JSON.stringify(Object.keys(p).sort()) !== '["account_id","new_orders"]' || list.length !== 1 || JSON.stringify(Object.keys(o).sort()) !== JSON.stringify(ORDER_KEYS)) throw new Error('Unexpected Webull order fields.');
     if (p.account_id !== accountId || o.combo_type !== 'NORMAL' || o.entrust_type !== 'QTY' || o.instrument_type !== 'EQUITY' || o.market !== 'US' || o.order_type !== 'LIMIT' || o.support_trading_session !== 'CORE' || !['BUY', 'SELL'].includes(o.side) || !TIME_IN_FORCE.includes(o.time_in_force) || !SYMBOL.test(o.symbol)) throw new Error('Unexpected Webull order.');
-    if (![o.limit_price, o.quantity, o.client_order_id].every(v => typeof v === 'string') || !DECIMAL.test(o.limit_price) || !(Number(o.limit_price) > 0) || !/^[1-9]\d*$/.test(o.quantity) || !/^[0-9a-f]{32}$/.test(o.client_order_id)) throw new Error('Unexpected Webull order values.');
+    if (![o.limit_price, o.quantity, o.client_order_id].every(v => typeof v === 'string') || !DECIMAL.test(o.limit_price) || !(Number(o.limit_price) > 0) || !isQuantityText(o.quantity) || !/^[0-9a-f]{32}$/.test(o.client_order_id)) throw new Error('Unexpected Webull order values.');
     return { instrument: o.symbol, side: o.side === 'BUY' ? 'buy' : 'sell', quantity: Number(o.quantity), limitPrice: Number(o.limit_price), orderType: 'limit', timeInForce: o.time_in_force, clientOrderId: `galore-${o.client_order_id}` };
   }
 
@@ -204,7 +206,7 @@ export function webullTrading({ request, accountId, region = 'us', environment: 
         instrumentTradable: stock[0].status === 'OC',
         // Money Galore can spend without borrowing: the smaller of Webull's buying power and the dollar cash.
         currency: 'USD', buyingPowerUsd: Math.max(0, Math.min(power, cash)), availableQuantity: Math.max(0, held - promised),
-        tickSize: s.tick, quantityStep: 1, minQuantity: 1, minPrice: s.min, maxPrice: s.max,
+        tickSize: s.tick, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, minPrice: s.min, maxPrice: s.max,
         feeUpperBoundUsd: webullFeeBound(intent.side, intent.quantity, intent.limitPrice), supportedTimeInForce: TIME_IN_FORCE, bid, ask,
       };
     },
@@ -214,7 +216,7 @@ export function webullTrading({ request, accountId, region = 'us', environment: 
       if (!id) throw new Error('Unexpected client order id. No order was sent.');
       if (!TIME_IN_FORCE.includes(intent.timeInForce)) throw new Error(`Webull orders here are DAY or GTC, not ${intent.timeInForce}. No order was sent.`);
       return { account_id: accountId, new_orders: [{ client_order_id: id, combo_type: 'NORMAL', symbol: intent.instrument, instrument_type: 'EQUITY', market: 'US', order_type: 'LIMIT',
-        limit_price: exact(intent.limitPrice, stepFor(intent.limitPrice).places, 'price'), quantity: exact(intent.quantity, 0, 'quantity'), side: SIDES[intent.side], time_in_force: intent.timeInForce, entrust_type: 'QTY', support_trading_session: 'CORE' }] };
+        limit_price: exact(intent.limitPrice, stepFor(intent.limitPrice).places, 'price'), quantity: orderQuantity(intent.quantity, 'Webull'), side: SIDES[intent.side], time_in_force: intent.timeInForce, entrust_type: 'QTY', support_trading_session: 'CORE' }] };
     },
     /** Webull's preview of this exact order: its estimated cost and fees, never placed. */
     async review(payload) {
@@ -292,7 +294,7 @@ export async function createConnection(galore) {
   const request = webullRequest({ appKey, secret: env('WEBULL_APP_SECRET'), region, mode, ...(galore.fetchImpl ? { fetchImpl: galore.fetchImpl } : {}) });
   const accountId = tradingAccount ?? `app-${appKey.slice(0, 8)}`;
   return { id: 'webull-bot', venue: 'Webull', environment: mode, accountId, binding: `sample:webull:${region}:${appKey.slice(0, 8)}:${accountId}:orders-v1`, approvalOrigins: ['https://www.webull.com'],
-    capabilities: { assetClass: 'equity', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: 1, minQuantity: 1 },
+    capabilities: { assetClass: 'equity', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP },
     ...webullTrading({ request, accountId: tradingAccount, region, environment: mode }),
     setupCheck: () => probeBrokerSetup({ broker: 'webull', request }) };
 }
