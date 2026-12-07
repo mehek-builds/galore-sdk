@@ -8,7 +8,8 @@
 // - snapshot reads tastytrade's own state: the account's trading flags, buying power (the smaller of equity buying power
 //   and the cash balance, so margin is never spent), shares held net of
 //   shares already in working sell orders, the stock's tick sizes and status, the current equities session, the bid and
-//   ask, and the fees tastytrade's dry run reports for this order (rounded up to the next whole share and tick).
+//   ask, and the fees tastytrade's dry run reports for this order (a fee dry run rounded up to the next whole share and
+//   tick, so the fee is an upper bound; the order itself keeps its exact quantity).
 // - compile writes the exact order body; inspect decodes it back independently, and Galore compares the two.
 // - review sends that exact body to /orders/dry-run: tastytrade checks it and never places it.
 // - submit places it once, tagged with Galore's client id in `external-identifier`. If the answer is lost, lookup
@@ -19,7 +20,10 @@
 // exactly. Its length and character limits are not published (unconfirmed): a refused id fails the dry run first, and
 // an id stored differently is never matched, so the order stays unknown instead of being adopted or resent.
 //
-// Unconfirmed, and failing safe: fractional shares (whole shares only here), the full list of 4xx answers that mean
+// Fractional quantities are always allowed here: the order carries the exact quantity, and if tastytrade can't split a
+// share its own dry run or order answer refuses it and that message is passed back.
+//
+// Unconfirmed, and failing safe: the full list of 4xx answers that mean
 // nothing was placed (only 422 preflight_check_failure counts as a refusal; anything else is looked up by id).
 // The sandbox serves no REST quotes (HTTP 502), so on the sandbox a missing quote leaves bid and ask out; live
 // trading needs them.
@@ -41,7 +45,7 @@
 // scope is reported as read only.
 // Environment: TASTYTRADE_CLIENT_SECRET, TASTYTRADE_REFRESH_TOKEN, TASTYTRADE_ACCOUNT, GALORE_BOT_ENV=live for
 // production (sandbox otherwise).
-import { makeRequest, env, requireToolkit, environment } from './_shared.mjs';
+import { makeRequest, env, requireToolkit, environment, orderQuantity, isQuantityText, QUANTITY_STEP } from './_shared.mjs';
 import { refreshingToken } from './_token.mjs';
 
 export const TASTYTRADE_BASE = { live: 'https://api.tastyworks.com', paper: 'https://api.cert.tastyworks.com' };
@@ -69,7 +73,6 @@ const list = v => (Array.isArray(v) ? v : []);
 const num = v => (v === null || v === undefined || v === '' ? NaN : Number(v));
 const SYMBOL = /^[A-Z][A-Z0-9]{0,5}(\/[A-Z])?$/;
 const DECIMAL = /^\d+(\.\d+)?$/;
-const WHOLE = /^[1-9]\d{0,8}$/;
 const CLIENT_ID = /^galore-[0-9a-f]{32}$/;
 const TIME_IN_FORCE = ['Day', 'GTC', 'IOC'];
 const ACTION = { buy: 'Buy to Open', sell: 'Sell to Close' };
@@ -122,9 +125,9 @@ export function tastytradeTrading({ request, accountNumber, mode = 'paper', now 
   }
   /** The order body for a stock limit order. Prices and sizes are written exactly; nothing is rounded here. */
   const body = (intent, e, extra = {}) => {
-    if (!Number.isInteger(intent.quantity) || intent.quantity < 1) throw new Error(`tastytrade orders here are whole shares; ${intent.quantity} isn't one. No order was sent.`);
+    const quantity = orderQuantity(intent.quantity, 'tastytrade');
     return { 'order-type': 'Limit', 'time-in-force': intent.timeInForce, price: onTick(intent.limitPrice, tickFor(e['tick-sizes'], intent.limitPrice)), 'price-effect': EFFECT[intent.side],
-      legs: [{ 'instrument-type': 'Equity', symbol: intent.instrument, quantity: String(intent.quantity), action: ACTION[intent.side] }], ...extra };
+      legs: [{ 'instrument-type': 'Equity', symbol: intent.instrument, quantity, action: ACTION[intent.side] }], ...extra };
   };
 
   /** tastytrade's order record as Galore's progress. Refuses a record that isn't this exact order. */
@@ -158,7 +161,7 @@ export function tastytradeTrading({ request, accountNumber, mode = 'paper', now 
     if (JSON.stringify(Object.keys(leg).sort()) !== JSON.stringify(LEG_KEYS)) throw new Error('Unexpected tastytrade order fields.');
     const side = leg.action === ACTION.buy ? 'buy' : leg.action === ACTION.sell ? 'sell' : undefined;
     if (!side || o['price-effect'] !== EFFECT[side] || o['order-type'] !== 'Limit' || leg['instrument-type'] !== 'Equity' || typeof leg.symbol !== 'string' || !SYMBOL.test(leg.symbol) || !TIME_IN_FORCE.includes(o['time-in-force'])) throw new Error('Unexpected tastytrade order.');
-    if (typeof o.price !== 'string' || !DECIMAL.test(o.price) || !(Number(o.price) > 0) || typeof leg.quantity !== 'string' || !WHOLE.test(leg.quantity) || typeof o['external-identifier'] !== 'string' || !CLIENT_ID.test(o['external-identifier'])) throw new Error('Unexpected tastytrade order values.');
+    if (typeof o.price !== 'string' || !DECIMAL.test(o.price) || !(Number(o.price) > 0) || typeof leg.quantity !== 'string' || !isQuantityText(leg.quantity) || typeof o['external-identifier'] !== 'string' || !CLIENT_ID.test(o['external-identifier'])) throw new Error('Unexpected tastytrade order values.');
     return { instrument: leg.symbol, side, quantity: Number(leg.quantity), limitPrice: Number(o.price), orderType: 'limit', timeInForce: o['time-in-force'], clientOrderId: o['external-identifier'] };
   }
 
@@ -167,7 +170,8 @@ export function tastytradeTrading({ request, accountNumber, mode = 'paper', now 
     async snapshot(intent) {
       const checkedAt = now(); // the earliest read time, so the age Galore checks is never understated
       const e = await equity(intent.instrument);
-      // The fee for this order, rounded up to a whole share and the next tick so it is an upper bound.
+      // The fee for this order, dry-run at the quantity rounded up to a whole share and the price rounded up to the next
+      // tick, so it is an upper bound. Only this fee dry run is rounded: the order itself keeps its exact quantity.
       const tick = tickFor(e['tick-sizes'], intent.limitPrice), units = Math.ceil(intent.limitPrice / Number(tick) - 1e-9);
       const feeOrder = body({ ...intent, quantity: Math.max(1, Math.ceil(intent.quantity - 1e-9)), limitPrice: Number((units * Number(tick)).toFixed(placesOf(tick))) }, e);
       const [status, balances, positions, live, session, quotes, dry] = await Promise.all([
@@ -204,7 +208,7 @@ export function tastytradeTrading({ request, accountNumber, mode = 'paper', now 
         accountEligible: t['is-closed'] === false && t['is-frozen'] === false && t['is-closing-only'] !== true && t['is-risk-reducing-only'] !== true,
         sessionOpen: open <= checkedAt && checkedAt < close, instrumentTradable: e.active === true && e['is-closing-only'] !== true && !halted,
         currency: 'USD', buyingPowerUsd: Math.max(0, buyingPower), availableQuantity: Math.max(0, owned - selling),
-        tickSize: Number(tick), quantityStep: 1, minQuantity: 1, minPrice: Number(tick), maxPrice: 1e9,
+        tickSize: Number(tick), quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, minPrice: Number(tick), maxPrice: 1e9,
         feeUpperBoundUsd: fee, supportedTimeInForce: TIME_IN_FORCE, ...(bid !== undefined ? { bid, ask } : {}),
       };
     },
@@ -278,7 +282,7 @@ export async function createConnection(galore) {
   const fetchImpl = galore.fetchImpl; // tests only; undefined in real use, so the global fetch is used
   const request = tastytradeRequest({ clientSecret: env('TASTYTRADE_CLIENT_SECRET'), refreshToken: env('TASTYTRADE_REFRESH_TOKEN'), mode, ...(fetchImpl ? { fetchImpl } : {}) });
   return { id: 'tastytrade-bot', venue: 'tastytrade', environment: mode, accountId: accountNumber, binding: `sample:tastytrade:${accountNumber}:orders-v1`, approvalOrigins: ['https://my.tastytrade.com'],
-    capabilities: { assetClass: 'equity', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: 1, minQuantity: 1 },
+    capabilities: { assetClass: 'equity', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP },
     ...tastytradeTrading({ request, accountNumber, mode }),
     setupCheck: () => probeBrokerSetup({ broker: 'tastytrade', request, accountNumber }) };
 }
