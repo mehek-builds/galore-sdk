@@ -41,7 +41,7 @@ function save(broker, env, values) {
 }
 
 /**
- * Terminal questions. Secrets are read in raw mode and never drawn, so a backspace can't redraw them. `multiline`
+ * Terminal questions. Secrets are read in raw mode and never drawn: each character shows as a padlock instead. `multiline`
  * keeps reading pasted lines until a line with -----END, for keys that come as a PEM block.
  */
 /** @param {NodeJS.ReadStream} [input] @param {NodeJS.WriteStream} [output] */
@@ -56,8 +56,20 @@ export function terminalAsk(input = process.stdin, output = process.stdout) {
       rl.on('line', (/** @type {string} */ l) => { lines.push(l); if (/-----END/.test(l) || (lines.length === 1 && !/-----BEGIN/.test(l))) { rl.close(); resolve(lines.join('\n').trim()); } });
       return;
     }
-    output.write(question + (multiline ? '(paste it, then press Enter) ' : '') + '(hidden) ');
-    let value = '', prev = '', escape = false;
+    // One padlock per character, redrawn on one line. The letters themselves are never drawn: a terminal log keeps
+    // everything written to it. Past the line's width, the padlocks stop and a count follows.
+    const prompt = question + (multiline ? '(paste it, then press Enter) ' : '');
+    const plain = process.platform === 'win32' && !process.env['WT_SESSION'];
+    const glyph = plain ? '*' : '\u{1F512}', glyphCols = plain ? 1 : 2;
+    let value = '', prev = '', escape = false, drawn = -1;
+    const draw = () => {
+      const n = [...value.replace(/\n/g, '')].length;
+      if (n === drawn) return;
+      drawn = n;
+      const room = Math.max(4, Math.floor(((output.columns || 80) - prompt.length - 8) / glyphCols));
+      output.write('\r\u001b[K' + prompt + (n ? glyph.repeat(Math.min(n, room)) + (n > room ? ` ${n}` : '') : '(hidden) '));
+    };
+    draw();
     input.setRawMode(true); input.resume(); input.setEncoding('utf8');
     /** @param {Error} [err] */
     const done = (err) => { input.setRawMode(false); input.pause(); input.off('data', onData); output.write('\n'); err ? reject(err) : resolve(value.trim()); };
@@ -72,11 +84,13 @@ export function terminalAsk(input = process.stdin, output = process.stdout) {
         if (ch === '\u0003') return done(new Error('Stopped.'));
         if (ch === '\r' || ch === '\n') {
           if (multiline && /-----BEGIN/.test(value) && !/-----END[^\n]*-----/.test(value)) { value += '\n'; continue; }
+          draw();
           return done();
         }
         if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1);
         else if (ch >= ' ') value += ch;
       }
+      draw();
     };
     input.on('data', onData);
   });

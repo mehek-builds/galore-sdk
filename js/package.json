@@ -1,6 +1,6 @@
 {
   "name": "galore-sdk",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Galore AI trading guardrails API for JavaScript (trygalore.com): check every AI agent trade against a person's rules before it reaches the brokerage. Hosted practice API with no key, and a galore CLI for your live account (galore login, tools, call).",
   "type": "module",
   "main": "./src/index.js",

@@ -215,7 +215,7 @@ function hiddenAsk() {
   return { input, output, shown };
 }
 
-test('hidden answers drop arrow keys and backspaces, and the secret is never drawn', async () => {
+test('hidden answers drop arrow keys and backspaces, never draw the secret, and show one padlock per character', async () => {
   await fc.assert(fc.asyncProperty(
     fc.array(fc.oneof(fc.stringMatching(/^[a-j]{1,6}$/), fc.constant('BS'), fc.constant('LEFT'), fc.constant('UP')), { minLength: 1, maxLength: 10 }),
     async tokens => {
@@ -231,7 +231,10 @@ test('hidden answers drop arrow keys and backspaces, and the secret is never dra
       const pending = terminalAsk(ask.input, ask.output)('Q: ', true);
       ask.input.write(bytes.join('') + '\r');
       assert.equal(await pending, expect.trim());
-      assert.equal(ask.shown.join(''), 'Q: (hidden) \n');
+      const screen = ask.shown.join('');
+      assert.ok(!/[a-j]/.test(screen.replaceAll('(hidden) ', '')), 'no letter of the secret is drawn');
+      const frames = screen.split('\r\u001b[K').filter(Boolean);
+      assert.equal(frames.at(-1), 'Q: ' + (expect ? '\u{1F512}'.repeat([...expect].length) : '(hidden) ') + '\n');
     },
   ), { numRuns: 25 });
 });
