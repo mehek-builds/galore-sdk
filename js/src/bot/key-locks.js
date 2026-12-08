@@ -2,12 +2,18 @@
 // src/connections/key-locks.ts): each letter shows as it is typed, then turns into a padlock as soon as the next one
 // arrives, the cursor moves or 0.85 s pass. The real value stays in the form field. Keep the two in step.
 
+/** Closed eye while the key is hidden, open eye while it shows. */
+export const EYE_ICONS = '<svg class="eye-shut" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5c2.4 3.4 5.4 5 9 5s6.6-1.6 9-5"/><path d="M5.6 13.6 4 15.8M9.6 15.3l-.6 2.6M14.4 15.3l.6 2.6M18.4 13.6l1.6 2.2"/></svg><svg class="eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+
 export const LOCK_CSS = `.lockbox{position:relative;display:block}
-.lockbox input,.lockbox textarea{width:100%;padding-right:64px}
+.lockbox input,.lockbox textarea{width:100%;padding-right:48px}
 .lockbox:not(.open) input,.lockbox:not(.open) textarea{color:transparent;-webkit-text-fill-color:transparent;caret-color:transparent}
 .lockbox:not(.open) input::selection,.lockbox:not(.open) textarea::selection{background:transparent}
 .lockbox input::placeholder,.lockbox textarea::placeholder{-webkit-text-fill-color:rgba(250,250,250,.32);color:rgba(250,250,250,.32)}
-.lockbox>button{position:absolute;right:6px;top:6px;height:28px;padding:0 10px;font-size:12px;background:rgba(250,250,250,.08);border:1px solid rgba(250,250,250,.08);color:var(--tx)}
+.lockbox>button.eye{position:absolute;right:6px;top:6px;width:32px;height:28px;margin:0;padding:0;display:grid;place-items:center;background:transparent;border:0;border-radius:8px;color:rgba(250,250,250,.5);cursor:pointer;transition:color .15s,background .15s}
+.lockbox>button.eye:hover{color:var(--tx,#fafafa);background:rgba(250,250,250,.06)}.lockbox>button.eye:focus-visible{outline:2px solid var(--teal,#36D9C6);outline-offset:1px}
+.lockbox>button.eye svg{grid-area:1/1;transition:opacity .18s ease,transform .22s ease}
+.lockbox .eye-open{opacity:0;transform:scaleY(.2)}.lockbox.open .eye-open{opacity:1;transform:none}.lockbox.open .eye-shut{opacity:0;transform:scaleY(.2)}.lockbox.open>button.eye{color:var(--teal,#36D9C6)}
 .locks{position:absolute;overflow:hidden;pointer-events:none;display:flex;align-items:center;flex-wrap:nowrap;color:var(--teal,#36D9C6)}
 .lockbox.multi .locks{flex-wrap:wrap;align-items:flex-start;align-content:flex-start}
 .lockbox.open .locks{display:none}
@@ -20,7 +26,7 @@ export const LOCK_CSS = `.lockbox{position:relative;display:block}
 .locks .cr{flex:none;width:1.5px;height:1.15em;margin:0 -.75px;background:var(--tx,#fafafa);animation:lkblink 1s steps(1) infinite}
 @keyframes lkblink{50%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.locks .lk::before,.locks .lk .ch{transition:none!important}.locks .cr{animation:none}}
-.lockbox>button{margin:0;top:10px;border-radius:999px;font:600 12px "Plus Jakarta Sans",system-ui,sans-serif}`;
+.lockbox>button.eye{top:10px}`;
 
 export const LOCK_JS = `;(()=>{const lock=box=>{if(box.dataset.ready)return;box.dataset.ready='1';const f=box.querySelector('input,textarea'),o=box.querySelector('.locks');if(!f||!o)return;if(f.tagName==='TEXTAREA')box.classList.add('multi');let prev='',nodes=[],cr=document.createElement('i');cr.className='cr';let live=[],at=-1,tm=0;const settle=gap=>{clearTimeout(tm);const l=live;live=[];l.forEach((n,i)=>{const go=()=>{n.classList.remove('show');setTimeout(()=>{if(!n.classList.contains('show')&&n.firstChild)n.firstChild.textContent='';},400);};gap?setTimeout(go,i*gap):go();});};
 const place=()=>{const cs=getComputedStyle(f),px=k=>parseFloat(cs[k])||0;o.style.top=f.offsetTop+px('borderTopWidth')+px('paddingTop')+'px';o.style.left=f.offsetLeft+px('borderLeftWidth')+px('paddingLeft')+'px';o.style.width=Math.max(0,f.clientWidth-px('paddingLeft')-px('paddingRight'))+'px';o.style.height=Math.max(0,f.clientHeight-px('paddingTop')-px('paddingBottom'))+'px';o.style.fontSize=cs.fontSize;};
@@ -30,4 +36,4 @@ const t=cr.parentNode===o?cr:nodes[Math.max(0,e-1)];if(t){if(t.offsetLeft<o.scro
 const soon=()=>requestAnimationFrame(sync);f.addEventListener('input',sync);['focus','blur','keyup','pointerup','select','change'].forEach(k=>f.addEventListener(k,soon));document.addEventListener('selectionchange',()=>{if(document.activeElement===f)soon();});
 if(window.ResizeObserver)new ResizeObserver(()=>{place();sync();}).observe(f);addEventListener('resize',place);addEventListener('pageshow',()=>{place();sync();});place();sync();};
 window.galoreLock=root=>root.querySelectorAll('[data-lock]').forEach(lock);
-document.addEventListener('click',e=>{const r=e.target.closest('.lockbox [data-reveal]');if(!r)return;const box=r.closest('.lockbox'),f=box.querySelector('input,textarea'),open=box.classList.toggle('open');if(f.tagName==='INPUT'&&f.dataset.secret)f.type=open?'text':'password';r.textContent=open?'Hide':'Show';r.setAttribute('aria-label',open?'Hide key':'Show key');});})();`;
+document.addEventListener('click',e=>{const r=e.target.closest('.lockbox [data-reveal]');if(!r)return;const box=r.closest('.lockbox'),f=box.querySelector('input,textarea'),open=box.classList.toggle('open');if(f.tagName==='INPUT'&&f.dataset.secret)f.type=open?'text':'password';r.setAttribute('aria-label',open?'Hide key':'Show key');r.setAttribute('aria-pressed',String(open));});})();`;
