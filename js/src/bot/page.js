@@ -3,6 +3,7 @@
 // here go straight into this process: never into the AI chat, never to Galore.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { LOCK_CSS, LOCK_JS } from './key-locks.js';
 
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>Galore: your broker keys</title>
@@ -30,13 +31,16 @@ button{margin-top:16px;height:44px;padding:0 24px;background:var(--teal);color:#
 .end{text-align:center;padding:16px 0 8px}.end .ring{width:56px;height:56px;margin:0 auto 16px;border-radius:50%;display:grid;place-items:center;background:rgba(54,217,198,.12);color:var(--teal)}.end.bad .ring{background:rgba(242,113,107,.12);color:#F2716B}
 .end h2{display:block;margin:0 0 8px;font-size:20px}.end p{margin:0;color:var(--tx2)}
 @media(max-width:560px){.card{padding:24px 20px;border-radius:16px}h1{font-size:24px;line-height:32px}.top{padding:0 16px}.lock span{display:none}}
+${LOCK_CSS}
 </style></head><body><header class="top"><span class="word">galore</span><span class="lock"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Private page on this computer</span></span></header>
 <main><div class="card" id="app"></div></main><script>
+${LOCK_JS}
 const base=location.pathname.replace(/\\/$/,'');let shown=null,last='';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const link=s=>esc(s).replace(/https:\\/\\/[^\\s<]+/g,u=>/^https:\\/\\/127\\.0\\.0\\.1/.test(u)?'<code>'+u+'</code>':'<a href="'+u+'" target="_blank" rel="noopener noreferrer">'+(u.length>48?'open this link':u)+'</a>');
 const tick_=\`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>\`;
 function head(g){return '<div class="head">'+(g&&g.logo?'<span class="logo"><img src="'+esc(g.logo)+'" alt=""></span>':'')+'<h1>'+(g?'Connect '+esc(g.name):'Your broker keys')+'</h1></div><p class="sub">Type your keys here, not in your AI chat. They stay on this computer.</p>'}
+const lockField=(q,f)=>q.secret||q.multiline?'<span class="lockbox" data-lock>'+f+'<span class="locks" aria-hidden="true"></span><button type="button" data-reveal aria-label="Show key">Show</button></span>':f;
 function render(s){const g=s.guide;let h=head(g);
 if(s.done){h+='<section><div class="end'+(s.error?' bad':'')+'"><div class="ring">'+(s.error?'<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>':tick_.replace(/16/g,'26'))+'</div><h2>'+(s.error?'That did not work':esc(g?g.name:'Your broker')+' is set up')+'</h2><p>'+(s.error?esc(s.error)+' Ask your AI to run it again.':'Go back to your AI. You can close this page.')+'</p></div></section>';return h}
 if(g){h+='<section><h2><span class="num">1</span>Get your keys</h2><a class="btn" href="'+esc(g.where)+'" target="_blank" rel="noopener noreferrer">Open '+esc(g.name)+' <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg></a><ol>'+g.steps.map(x=>'<li><span>'+link(x)+'</span></li>').join('')+'</ol>'+(g.note?'<p class="note">'+link(g.note)+'</p>':'')+'</section>'}
@@ -44,12 +48,12 @@ h+='<section'+(g?'':' style="border:0;margin-top:24px;padding:0"')+'>'+(g?'<h2><
 if(s.saved.length)h+='<div class="saved">'+s.saved.map(x=>'<div>'+tick_+esc(x)+' saved</div>').join('')+'</div>';
 const log=s.log.map(x=>x.trim()).filter(Boolean);if(log.length)h+='<div class="status">'+log.map(x=>'<p>'+link(x)+'</p>').join('')+'</div>';
 const q=s.question;if(q){if(q.total>1)h+='<div class="prog"><span class="dots">'+Array.from({length:q.total},(_,i)=>'<i class="'+(i<q.n?'on':'')+'"></i>').join('')+'</span>Key '+q.n+' of '+q.total+'</div>';
-h+='<form><label for="v">'+esc(q.text.replace(/:\\s*$/,''))+'</label>'+(q.hint?'<p class="hint">'+link(q.hint)+'</p>':'')+(q.multiline?'<textarea id="v" autocomplete="off" spellcheck="false"></textarea>':'<input id="v" autocomplete="off" spellcheck="false" type="'+(q.secret?'password':'text')+'">')+'<button>Next</button></form>'}
+h+='<form><label for="v">'+esc(q.text.replace(/:\\s*$/,''))+'</label>'+(q.hint?'<p class="hint">'+link(q.hint)+'</p>':'')+lockField(q,q.multiline?'<textarea id="v" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>':'<input id="v" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" type="'+(q.secret?'password" data-secret="1':'text')+'">')+'<button>Next</button></form>'}
 else h+='<p class="hint">Working…</p>';return h+'</section>'}
 async function tick(){let s;try{s=await (await fetch(base+'/state',{cache:'no-store'})).json()}catch{return setTimeout(tick,1500)}
 const key=JSON.stringify([s.guide&&s.guide.name,s.saved,s.log,s.question&&s.question.id,s.done,s.error]);
-if(key!==last){last=key;const app=document.getElementById('app');app.innerHTML=render(s);const f=app.querySelector('form');
-if(f){const v=f.querySelector('#v'),q=s.question;v.focus();f.onsubmit=async e=>{e.preventDefault();f.querySelector('button').disabled=true;
+if(key!==last){last=key;const app=document.getElementById('app');app.innerHTML=render(s);window.galoreLock(app);const f=app.querySelector('form');
+if(f){const v=f.querySelector('#v'),q=s.question;v.focus();f.onsubmit=async e=>{e.preventDefault();f.querySelector('button:not([data-reveal])').disabled=true;
 await fetch(base+'/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:q.id,value:v.value})});tick()}}}
 if(!s.done)setTimeout(tick,700)}tick();</script></body></html>`;
 

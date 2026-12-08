@@ -53,6 +53,7 @@ test('hidden answers never reach the screen, even after a backspace, and a paste
   a.input.write('hunter2X\u007f\u001b[D\r');
   assert.equal(await secret, 'hunter2');
   assert.ok(!a.shown.join('').includes('hunter'));
+  assert.ok(a.shown.join('').endsWith('Secret: ' + '\u{1F512}'.repeat(7) + '\n'));
   const b = make();
   const pem = terminalAsk(b.input, b.output)('Private key: ', true, true);
   b.input.write('-----BEGIN EC PRIVATE KEY-----\r\nAAAA\r\nBBBB\r\n-----END EC PRIVATE KEY-----\r\n');
