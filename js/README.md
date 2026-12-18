@@ -74,6 +74,26 @@ npx -y galore-sdk bot ./schwab.mjs         # link it; keep the window open
 
 ## Real trades
 
-Add `https://connect.trygalore.com/mcp` to your AI as an MCP connector and sign in with a Galore account ($19 a month, Night Stop included). The person approves the rules in their own browser; the same rules and order objects work there (`galore_connection` for the real `connectionId`, `draft_existing_permissions` with the rules as `permissions`, then `submit_existing_order`).
+Add `https://connect.trygalore.com/mcp` to your AI as an MCP connector and sign in with a Galore account (1,000 free credits every month, no card required). The person approves the rules in their own browser; the same rules and order objects work there (`galore_connection` for the real `connectionId`, `draft_existing_permissions` with the rules as `permissions`, then `submit_existing_order`).
+
+## Pricing
+
+The no-key practice API, SDKs and agent skill are free. Live work uses Galore credits, with no percentage of trades.
+
+| Plan | Credits | Price |
+|---|---|---|
+| Free | 1,000 every month | $0, no card required |
+| Pay as you go | 1,000 free every month, plus prepaid | $2 per 1,000 prepaid credits |
+| Starter | 20,000 every month | $30/month |
+| Pro | 100,000 every month | $90/month |
+| Growth | 500,000 every month | $350/month |
+| Scale | 1,000,000 every month | $650/month |
+| Enterprise | Custom | Contact sales |
+
+All free, subscription, referral, card bonus, promotional and starter credits expire at calendar month-end, UTC. Only prepaid credits carry over and do not expire. Expiring credits are spent first. Free refills on the 1st have no lifetime cap.
+
+A billable trade check, Night Stop protection-night or hosted practice run starts at 1 credit. Recorded running costs add 50 credits per $0.01 of AI cost and 25 per $0.01 of attributed Cloudflare cost, rounded up per charge. Retries of the same action are free. Sells, closes and stopping protections remain available on an empty balance. The no-key practice API is separate from hosted market-replay runs.
+
+Current pricing: https://trygalore.com/pricing. Business and app pricing: https://trygalore.com/contact.
 
 Docs: https://trygalore.com/developers/sandbox · Source: https://github.com/mehek-builds/galore-sdk · License: MIT

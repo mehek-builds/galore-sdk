@@ -20,7 +20,7 @@ else:  # Python 3.9: TypeGuard is only an annotation here, and annotations are n
 DEFAULT_BASE_URL = "https://trygalore.com/api/sandbox"
 LIVE_MCP_URL = "https://connect.trygalore.com/mcp"
 SITE_MCP_URL = "https://trygalore.com/mcp"
-USER_AGENT = "galore-sdk-python/0.2.0"
+USER_AGENT = "galore-sdk-python/0.2.1"
 # The live disclosure. The service still accepts the older limit-only text, so rules saved with it keep working.
 DISCLOSURE = "Existing connection. Every order goes to the broker with a price cap. Broker approvals remain in force. No guaranteed fill or autonomous stop protection."
 
