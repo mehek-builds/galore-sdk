@@ -247,7 +247,7 @@ export async function createConnection(galore) {
   // Trading non-dollar exposure is the operator's explicit choice, and part of the binding the member signs.
   const allowNonUsdExposure = process.env.OANDA_ALLOW_NON_USD_EXPOSURE === '1';
   return { id: 'oanda-bot', venue: 'OANDA', environment: mode, accountId, binding: `sample:oanda:${accountId}:orders-v2:${allowNonUsdExposure ? 'non-usd-exposure' : 'usd-only'}`, approvalOrigins: ['https://www.oanda.com'],
-    capabilities: { assetClass: 'fx', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE },
+    capabilities: { assetClass: 'fx', contractMultiplier: 1 /* units of a _USD instrument: units x price is dollars */, orderTypes: ['limit'], timeInForce: TIME_IN_FORCE },
     ...oandaTrading({ request, accountId, environment: mode, allowNonUsdExposure }),
     setupCheck: () => probeBrokerSetup({ broker: 'oanda', request, accountId }) };
 }

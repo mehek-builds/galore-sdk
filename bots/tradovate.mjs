@@ -333,7 +333,7 @@ export async function createConnection(galore) {
   const fetchImpl = galore.fetchImpl; // tests only; undefined in real use, so the global fetch is used
   const request = tradovateRequest({ token: () => env('TRADOVATE_ACCESS_TOKEN'), mode, ...(fetchImpl ? { fetchImpl } : {}) });
   return { id: `${venue.toLowerCase()}-bot`, venue, environment: mode, accountId: String(accountId), binding: `sample:tradovate:${accountId}:orders-v1`, approvalOrigins: ['https://trader.tradovate.com'],
-    capabilities: { assetClass: 'futures', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, priceUnit: 'usd_per_contract' },
+    capabilities: { assetClass: 'futures', contractMultiplier: 1 /* prices are already US dollars per contract */, orderTypes: ['limit'], timeInForce: TIME_IN_FORCE, quantityStep: QUANTITY_STEP, minQuantity: QUANTITY_STEP, priceUnit: 'usd_per_contract' },
     ...tradovateTrading({ request, accountId, mode }),
     setupCheck: () => probeBrokerSetup({ broker: venue === 'NinjaTrader' ? 'ninjatrader' : 'tradovate', request, accountId }) };
 }
