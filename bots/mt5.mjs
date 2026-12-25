@@ -296,7 +296,7 @@ export async function createConnection(galore) {
   const fetchImpl = galore.fetchImpl; // tests only; undefined in real use, so the global fetch is used
   const opts = { url: process.env.GATE_MT5_BRIDGE_URL || undefined, token: env('GATE_MT5_BRIDGE_TOKEN'), account, mode, ...(fetchImpl ? { fetchImpl } : {}) };
   return { id: 'mt5-bot', venue: 'MetaTrader 5', environment: mode, accountId: account, binding: `sample:mt5:${account}:orders-v1`, approvalOrigins: ['https://www.metatrader5.com'],
-    capabilities: { assetClass: 'cfd', orderTypes: ['limit'], timeInForce: TIME_IN_FORCE },
+    capabilities: { assetClass: 'cfd', contractMultiplier: 1 /* only symbols MT5 values at $1 per lot per 1.0 of price */, orderTypes: ['limit'], timeInForce: TIME_IN_FORCE },
     ...mt5Trading({ call: mt5Bridge(opts), accountId: account, environment: mode }),
     setupCheck: async () => probeBrokerSetup({ broker: 'mt5', ...(await mt5SetupAnswers(opts)) }) };
 }

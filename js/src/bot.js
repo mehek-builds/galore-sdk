@@ -87,11 +87,14 @@ export const SAMPLES_URL = 'https://github.com/mehek-builds/galore-sdk/tree/main
 const RAW = 'https://raw.githubusercontent.com/mehek-builds/galore-sdk/main/bots/';
 export const SAMPLE_FILES = ['binance', 'bitget', 'bybit', 'coinbase', 'hyperliquid', 'ibkr', 'kraken', 'mt5', 'oanda', 'okx', 'polymarket', 'robinhood-crypto', 'schwab', 'tastytrade', 'tradovate', 'webull'].map(n => `${n}.mjs`);
 
+/** Every file a sample may import; test/bot.test.js checks this list against the samples themselves. */
+const SAMPLE_HELPERS = ['_shared.mjs', '_token.mjs', '_decimal.mjs'];
+
 /** @param {string} path @param {{ fetchImpl?: typeof fetch, out?: (line: string) => void }} [options] */
 async function fetchSample(path, { fetchImpl = fetch, out = () => {} } = {}) {
   const name = basename(path), folder = dirname(resolve(path));
   if (!SAMPLE_FILES.includes(name)) throw new CliError(`There is no ${name} in this folder. Ask your AI to write it from Galore's samples: ${SAMPLES_URL}`);
-  for (const f of [name, '_shared.mjs', '_token.mjs']) {
+  for (const f of [name, ...SAMPLE_HELPERS]) {
     const target = join(folder, f);
     if (existsSync(target)) continue;
     const res = await fetchImpl(RAW + f, { redirect: 'error' });
@@ -99,6 +102,13 @@ async function fetchSample(path, { fetchImpl = fetch, out = () => {} } = {}) {
     writeFileSync(target, await res.text(), { flag: 'wx' });
   }
   out(`Saved Galore's ${name} in ${folder}`);
+}
+
+/** A Galore sample whose helper file is missing, for example one saved by a version that did not download them all. @param {string} path */
+function missesHelper(path) {
+  if (!SAMPLE_FILES.includes(basename(path))) return false;
+  const file = resolve(path), text = readFileSync(file, 'utf8');
+  return SAMPLE_HELPERS.some(f => text.includes(`'./${f}'`) && !existsSync(join(dirname(file), f)));
 }
 
 /** @param {string} path */
@@ -292,7 +302,7 @@ export async function runBot(argv, { env = process.env, out = s => { process.std
   const checkOnly = first === 'check' || first === 'setup', redo = first === 'setup';
   const path = checkOnly ? second : first;
   if (!path) throw new CliError('Name your broker file, for example: galore bot ./schwab.mjs');
-  if (!existsSync(resolve(path))) await fetchSample(path, { fetchImpl, out });
+  if (!existsSync(resolve(path)) || missesHelper(path)) await fetchSample(path, { fetchImpl, out });
   const broker = brokerOf(path);
   applySettings(broker, env);
   const { names, missing } = settingsNeeded(readFileSync(resolve(path), 'utf8'));
