@@ -8,28 +8,25 @@ if [ ! -f "$jar" ]; then
   curl -fsSL -o "$jar" "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 fi
 node proofs/check-end-to-end.mjs || exit 1
-for inv in TypeOK RulesInForce OneOrder NoSendAfterAck NoSendOnSkew NoFalseNotSent SentReported WindowReported; do
-  cfg="proofs/tla/.check-$inv.cfg"
-  cat > "$cfg" <<EOF
-SPECIFICATION Spec
-CONSTRAINT Bound
-INVARIANT $inv
-CHECK_DEADLOCK FALSE
-EOF
-  out=$(cd proofs/tla && java -XX:+UseParallelGC -cp .tlc/tla2tools-1.8.0.jar tlc2.TLC -workers 1 -config ".check-$inv.cfg" EndToEnd.tla 2>&1) || true
-  rm -f "$cfg" proofs/tla/*TTrace*
-  rm -rf proofs/tla/states
-  printf '%s\n' "$out" | grep -q "Invariant $inv is violated" && {
-    echo "invariant $inv failed" >&2
-    printf '%s\n' "$out" | tail -30 >&2
-    exit 1
-  }
-  printf '%s\n' "$out" | grep -q "No error has been found" || {
-    echo "TLC did not accept $inv" >&2
-    printf '%s\n' "$out" | tail -30 >&2
-    exit 1
-  }
-done
+# One TLC run checks every promise. The reachable states are the same whichever invariant is named, so a run per invariant
+# explores them again for nothing. TLC names the first invariant that breaks.
+cfg="proofs/tla/.check-all.cfg"
+{
+  echo "SPECIFICATION Spec"
+  echo "CONSTRAINT Bound"
+  for inv in TypeOK RulesInForce OneOrder NoSendAfterAck NoSendOnSkew NoFalseNotSent SentReported WindowReported; do
+    echo "INVARIANT $inv"
+  done
+  echo "CHECK_DEADLOCK FALSE"
+} > "$cfg"
+out=$(cd proofs/tla && java -XX:+UseParallelGC -cp .tlc/tla2tools-1.8.0.jar tlc2.TLC -workers 1 -config .check-all.cfg EndToEnd.tla 2>&1) || true
+rm -f "$cfg" proofs/tla/*TTrace*
+rm -rf proofs/tla/states
+printf '%s\n' "$out" | grep -q "No error has been found" || {
+  printf '%s\n' "$out" | grep "is violated" >&2 || echo "TLC did not accept the spec" >&2
+  printf '%s\n' "$out" | tail -30 >&2
+  exit 1
+}
 [ "$1" = "--mutants" ] || exit 0
 # Each mutant reintroduces one bug; TLC must find the named invariant violated.
 mutant() {
